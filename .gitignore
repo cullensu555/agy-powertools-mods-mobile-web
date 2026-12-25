@@ -1,0 +1,13 @@
+.DS_Store
+node_modules/
+*.log
+*.pid
+*.sock
+*.key
+*.pem
+*.crt
+*.srl
+dist/
+.vscode/
+.idea/
+*.swp

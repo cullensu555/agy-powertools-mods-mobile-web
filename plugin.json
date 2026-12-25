@@ -1,0 +1,8 @@
+{
+  "name": "agy-powertools-mods-mobile-web",
+  "displayName": "Mobile Web Access",
+  "version": "1.0.0",
+  "author": "cullensu555",
+  "description": "LAN mobile & browser access (local & SSH) over HTTPS/HTTP2 with QR code, token auth, CA setup, and optional read-only Agy Powertools web UI bridge.",
+  "logo": "assets/logo.svg"
+}

@@ -1,0 +1,90 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createGatewayController } from '../lib/gateway-controller.mjs';
+
+test('网关状态只显示真实运行链接，不透传口令和pid', async () => {
+  const controller = createGatewayController({ run: async args => {
+    assert.deepEqual(args, ['status']);
+    return { version: '1.3.3', token: 'private', web: { running: false, url: 'hidden' }, ssh_web: { running: true, url: 'https://localhost:18897/' }, ca_trusted: true };
+  } });
+  const value = await controller({ method: 'gateway.status' });
+  assert.equal(value.web.url, '');
+  assert.equal(value.ssh_web.url, 'https://localhost:18897/');
+  assert.equal(Object.hasOwn(value, 'token'), false);
+});
+
+test('启停固定命令，禁用先保存开关再停服务', async () => {
+  const calls = [];
+  const controller = createGatewayController({ run: async args => { calls.push(args); return { ok: true }; } });
+  await controller({ method: 'gateway.setEnabled', kind: 'web', enabled: false });
+  assert.deepEqual(calls, [['status'], ['set-enabled', 'web', '0'], ['stop-web']]);
+  calls.length = 0;
+  await controller({ method: 'gateway.setEnabled', kind: 'ssh_web', enabled: true, target: 'sample-host' });
+  assert.deepEqual(calls, [['status'], ['set-enabled', 'ssh_web', '1'], ['start-ssh-web', '--target', 'sample-host']]);
+});
+
+test('无效SSH参数不修改配置，未知命令不会落到内核run', async () => {
+  let calls = 0;
+  const controller = createGatewayController({ run: async () => { calls++; return {}; } });
+  await assert.rejects(controller({ method: 'gateway.setEnabled', kind: 'ssh_web', enabled: true, target: '--bad' }), /SSH/);
+  await assert.rejects(controller({ method: 'gateway.execute', command: 'run' }), /不支持/);
+  assert.equal(calls, 0);
+});
+
+test('旧网关运行时拒绝变更，不修改配置或替换服务', async () => {
+  const calls = [];
+  const controller = createGatewayController({ run: async args => { calls.push(args); return { web: { running: true, current: false } }; } });
+  for (const request of [{ method: 'gateway.setEnabled', kind: 'web', enabled: false }, { method: 'gateway.rotateToken' }, { method: 'gateway.reconcile' }]) {
+    const result = await controller(request);
+    assert.equal(result.ok, false);
+    assert.match(result.error, /旧 AgyHub/);
+  }
+  assert.deepEqual(calls, [['status'], ['status'], ['status']]);
+});
+
+test('同安装路径升级前的融合内核不误判为旧App，也不自动重启', async () => {
+  const calls = [];
+  const controller = createGatewayController({run: async args => { calls.push(args); return {ok: true, web: {running: true, current: false, owned: true}}; }});
+  assert.equal((await controller({method: 'gateway.status'})).legacyActive, false);
+  calls.length = 0;
+  assert.equal((await controller({method: 'gateway.reconcile'})).ok, true);
+  assert.ok(calls.every(args => args[0] === 'status'));
+});
+
+test('二维码仅从内核当前运行链接本地生成', async () => {
+  const controller = createGatewayController({ run: async args => {
+    assert.deepEqual(args, ['status']);
+    return { web: { running: true, url: 'https://localhost:18898/?t=fixture' } };
+  } });
+  const value = await controller({ method: 'gateway.qr', kind: 'web', url: 'https://example.com' });
+  assert.match(value.dataUrl, /^data:image\/gif;base64,/);
+  assert.equal(value.url, 'https://localhost:18898/?t=fixture');
+  await assert.rejects(controller({ method: 'gateway.qr', kind: 'ssh_web' }), /先启动/);
+});
+
+test('复制只取当前网关链接，不允许客户端指定剪贴板内容', async () => {
+  let copied;
+  const controller = createGatewayController({run: async () => ({web: {running: true, url: 'https://localhost:18898/?t=fixture'}}), clipboard: async value => { copied = value; }});
+  assert.equal((await controller({method: 'gateway.copyLink', kind: 'web', url: 'untrusted'})).ok, true);
+  assert.equal(copied, 'https://localhost:18898/?t=fixture');
+  await assert.rejects(controller({method: 'gateway.copyLink', kind: 'ssh_web'}), /先启动/);
+});
+
+test('没有融合内核时明确不可用，不依赖旧AgyHub安装', async () => {
+  const controller = createGatewayController({ binary: '/nonexistent/fusion-gateway' });
+  assert.equal((await controller({ method: 'gateway.status' })).available, false);
+});
+
+test('gateway.trustCert 转发 trust-cert --json 并给足密码确认超时', async () => {
+  const seen = [];
+  const controller = createGatewayController({
+    run: async (args, timeoutMs) => {
+      seen.push({ args, timeoutMs });
+      return { ok: true, trusted: true };
+    }
+  });
+  const res = await controller({ method: 'gateway.trustCert' });
+  assert.deepEqual(res, { ok: true, trusted: true });
+  assert.deepEqual(seen[0].args, ['trust-cert', '--json']);
+  assert.ok(seen[0].timeoutMs >= 180000);
+});

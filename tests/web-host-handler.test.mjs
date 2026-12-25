@@ -1,0 +1,211 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Readable } from 'node:stream';
+import { createServer } from 'node:http';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+import { createWebHostHandler, validateWebHostRequest } from '../lib/web-host-handler.mjs';
+import { createWebHostTransport } from '../lib/web-host-transport.mjs';
+
+const origin = 'https://localhost:18898';
+async function call(handler, body, patch = {}) {
+  const req = Readable.from([typeof body === 'string' ? body : JSON.stringify(body)]);
+  Object.assign(req, { url: '/__agy/powertools/rpc', method: 'POST', headers: { origin, 'x-agy-powertools': 'web', 'content-type': 'application/json' } }, patch);
+  const res = { writeHead(status, headers) { this.status = status; this.headers = headers; }, end(body) { this.body = body; } };
+  await handler(req, res);
+  return res;
+}
+const body = { id: 1, method: 'state', conversationId: 'sample' };
+
+test('原前端搜索窗口时间戳仅作为元数据，不改变筛选契约', () => {
+  const request = validateWebHostRequest({ id: 1, method: 'sessions.search', query: '配置', scope: 'code', excludeIds: ['sample-child'], maxResults: 24, windowStartedAtMs: 123 });
+  assert.equal(request.scope, 'code');
+  assert.deepEqual(request.excludeIds, ['sample-child']);
+  assert.equal(Object.hasOwn(request, 'windowStartedAtMs'), false);
+});
+
+test('会话历史范围与单步骤定位只传合法有界参数', () => {
+  assert.deepEqual(validateWebHostRequest({ ...body, turnRange: { start: 0, end: 100 }, requestRange: { start: 0, end: 500 } }), { ...body, turnRange: { start: 0, end: 100 }, requestRange: { start: 0, end: 500 } });
+  assert.equal(validateWebHostRequest({ ...body, turnStepIndex: 5 }).turnStepIndex, 5);
+  for (const range of [{ start: -1, end: 2 }, { start: 0, end: 101 }, { start: 0, end: 1, path: '/private' }]) {
+    assert.throws(() => validateWebHostRequest({ ...body, turnRange: range }));
+  }
+  assert.throws(() => validateWebHostRequest({ ...body, turnStepIndex: 1, turnRange: { start: 0, end: 1 } }));
+});
+
+test('必须显式配置来源和认证，鉴权失败不调用数据层', async () => {
+  assert.throws(() => createWebHostHandler({ origin, handlers: {} }), /鉴权/);
+  let reads = 0;
+  const handler = createWebHostHandler({ origin, authenticate: () => false, handlers: { state: () => { reads++; } } });
+  assert.equal((await call(handler, body)).status, 401);
+  assert.equal(reads, 0);
+});
+
+test('拒绝跨域、缺少标记、错误路径和GET', async () => {
+  const handler = createWebHostHandler({ origin, authenticate: () => true, handlers: {} });
+  assert.equal((await call(handler, body, { headers: { origin: 'https://example.com' } })).status, 403);
+  assert.equal((await call(handler, body, { method: 'GET' })).status, 405);
+  assert.equal((await call(handler, body, { url: '/other' })).status, 404);
+});
+
+test('参数白名单不透传任意路径、账号和执行状态', () => {
+  assert.deepEqual(validateWebHostRequest({ ...body, appDataDir: '/private', accountKey: 'fake', execution: {} }), body);
+  for (const value of [{ ...body, method: 'file.open' }, { ...body, conversationId: '../other' }, { id: 1, method: 'sessions.search', query: '' }]) {
+    assert.throws(() => validateWebHostRequest(value));
+  }
+});
+
+test('搜索参数保留合法范围与列表，拒绝未知字段和无效输入', async () => {
+  const request = { id: 2, method: 'sessions.search', query: 'sample', scope: 'code', conversationIds: ['sample'], excludeIds: ['fixture-subagent'], maxResults: 24 };
+  assert.deepEqual(validateWebHostRequest(request), request);
+  assert.deepEqual(validateWebHostRequest({ id: 2, method: 'sessions.search', query: 'sample' }), {
+    id: 2, method: 'sessions.search', query: 'sample', scope: 'all', maxResults: 20
+  });
+  const handler = createWebHostHandler({ origin, authenticate: () => true, handlers: {
+    'sessions.search': () => { throw new Error('无效请求不应读取数据'); }
+  } });
+  for (const patch of [
+    { scope: 'local' }, { scope: null }, { scope: {} },
+    { conversationIds: 'sample' }, { conversationIds: ['../sample'] }, { conversationIds: [null] },
+    { conversationIds: Array(101).fill('sample') }, { excludeIds: Array(101).fill('sample') },
+    { excludeIds: ['sample/other'] }, { excludeIds: ['a'.repeat(129)] }, { excludeIds: {} },
+    ...[0, -1, 101, 1.5, '24', null].map(maxResults => ({ maxResults })),
+    ...['appDataDir', 'dataDir', 'host', 'target', 'path', 'force', 'budgetMs', 'execution'].map(key => ({ [key]: '/private' })),
+    { query: ' ' }, { query: 'x'.repeat(257) }, { query: 123 }
+  ]) {
+    assert.throws(() => validateWebHostRequest({ ...request, ...patch }));
+    assert.equal((await call(handler, { ...request, ...patch })).status, 400);
+  }
+  for (const scope of ['all', 'text', 'code']) {
+    assert.equal(validateWebHostRequest({ ...request, scope, maxResults: 100, conversationIds: Array(100).fill('sample'), excludeIds: [] }).scope, scope);
+  }
+});
+
+test('限制请求大小，未接入方法明确返回501，后台异常不暴露路径', async () => {
+  const handler = createWebHostHandler({ origin, authenticate: () => true, handlers: { state: () => { throw Error('/private/secret'); } } });
+  assert.equal((await call(handler, 'x'.repeat(32769))).status, 413);
+  assert.equal((await call(handler, { id: 1, method: 'dashboard' })).status, 501);
+  const failed = await call(handler, body);
+  assert.equal(failed.status, 500);
+  assert.ok(!failed.body.includes('secret'));
+});
+
+test('网页版思维过程翻译 RPC 校验参数、调用处理函数并阻止超长或非法字段', async () => {
+  const valid = validateWebHostRequest({
+    id: 7,
+    method: 'beta.translateThinking',
+    reqId: 'tr-1',
+    conversationId: 'sample-conv-1',
+    text: 'Let me check the logs.',
+    targetLang: 'zh-CN',
+    contextPrev: 'prev',
+    useCache: false,
+    // 模拟上游后续新增的无害元数据：应被安全忽略而非拒成 400
+    futureUpstreamMeta: 'ignored',
+  });
+  assert.deepEqual(valid, {
+    id: 7,
+    method: 'beta.translateThinking',
+    reqId: 'tr-1',
+    conversationId: 'sample-conv-1',
+    text: 'Let me check the logs.',
+    targetLang: 'zh-CN',
+    contextPrev: 'prev',
+    useCache: false,
+  });
+  assert.equal(validateWebHostRequest({ id: 70, method: 'beta.translateThinking', conversationId: '', text: 'ok' }).conversationId, '');
+  assert.deepEqual(validateWebHostRequest({ id: 71, method: 'beta.abortTranslate', reqId: 'tr-1', extra: 1 }), {
+    id: 71,
+    method: 'beta.abortTranslate',
+    reqId: 'tr-1',
+  });
+  assert.throws(() => validateWebHostRequest({ id: 8, method: 'beta.translateThinking', text: 'a', apiKey: 'leak' }));
+  assert.throws(() => validateWebHostRequest({ id: 81, method: 'beta.translateThinking', text: 'a', baseUrl: 'https://evil.example' }));
+  assert.throws(() => validateWebHostRequest({ id: 82, method: 'beta.translateThinking', text: 'a', conversationId: '../escape' }));
+  assert.throws(() => validateWebHostRequest({ id: 9, method: 'beta.translateThinking', text: 'a'.repeat(24001) }));
+
+  const handler = createWebHostHandler({
+    origin,
+    authenticate: () => true,
+    handlers: {
+      'beta.translateThinking': async req => ({ ok: true, text: `译:${req.text}`, cached: false, engineUsed: 'free' }),
+    },
+  });
+  const ok = await call(handler, { id: 10, method: 'beta.translateThinking', text: 'hello', targetLang: 'zh-CN' });
+  assert.equal(ok.status, 200);
+  assert.deepEqual(JSON.parse(ok.body), { id: 10, result: { ok: true, text: '译:hello', cached: false, engineUsed: 'free' } });
+});
+
+test('前后端传输契约端到端回传结果（不启动真实服务）', async () => {
+  const handler = createWebHostHandler({ origin, authenticate: () => true, handlers: { state: request => ({ conversationId: request.conversationId, usedTokens: 100 }) } });
+  let received;
+  const send = createWebHostTransport({ endpoint: '/__agy/powertools/rpc' }, {
+    location: { origin, protocol: 'https:' }, receive: (id, result) => { received = { id, result }; },
+    fetch: async (_, init) => {
+      const res = await call(handler, init.body);
+      return new Response(res.body, { status: res.status, headers: res.headers });
+    }
+  });
+  await send(JSON.stringify(body));
+  assert.deepEqual(received, { id: 1, result: { conversationId: 'sample', usedTokens: 100 } });
+});
+
+test('sessions.search 经网页传输到达只读处理器并原样转发查询参数', async () => {
+  // 上游已把全文搜索并入原生能力，Powertools 侧不再有搜索增强组件；
+  // 这里保住传输层 + 只读处理器的契约，避免将来接回 UI 时通道被悄悄改坏。
+  let received, observed;
+  const handler = createWebHostHandler({ origin, authenticate: () => true, handlers: {
+    'sessions.search': request => { observed = request; return { results: [], scannedConversations: 3 }; }
+  } });
+  const send = createWebHostTransport({ endpoint: '/__agy/powertools/rpc' }, {
+    location: { origin, protocol: 'https:' }, receive: (id, result) => { received = { id, result }; },
+    fetch: async (_, init) => {
+      const res = await call(handler, init.body);
+      return new Response(res.body, { status: res.status, headers: res.headers });
+    }
+  });
+  let sequence = 0;
+  for (const [query, scope] of [['查找', 'all'], ['  sample  ', 'text'], ['sample', 'code']]) {
+    observed = undefined;
+    received = undefined;
+    await send(JSON.stringify({ id: ++sequence, method: 'sessions.search',
+      query: query.trim(), scope, excludeIds: ['fixture-subagent'], maxResults: 24 }));
+    assert.deepEqual(observed, { id: sequence, method: 'sessions.search',
+      query: query.trim(), scope, excludeIds: ['fixture-subagent'], maxResults: 24 });
+    assert.equal(received.result.scannedConversations, 3);
+  }
+  // 只读边界：这条通道不能顺带执行写操作。
+  for (const method of ['file.open', 'command.execute', 'conversation.revert']) {
+    assert.throws(() => validateWebHostRequest({ id: 1, method }));
+  }
+});
+
+test('危险原生操作方法在网页 RPC 白名单中被严格拒绝', () => {
+  for (const method of ['forkConversation', 'conversation.fork', 'conversation.revert', 'file.open', 'command.execute']) {
+    assert.throws(() => validateWebHostRequest({ id: 1, method }));
+  }
+  assert.deepEqual(validateWebHostRequest({ id: 9, method: 'proxy.status' }), { id: 9, method: 'proxy.status' });
+});
+
+test('真实回环HTTP验证内部网关认证与来源拒绝，测试后关闭监听', async () => {
+  const handler = createWebHostHandler({ origin, authenticate: req => req.headers.authorization === 'Bearer fixture-only', handlers: { state: request => ({ conversationId: request.conversationId }) } });
+  const server = createServer(handler);
+  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/__agy/powertools/rpc`;
+    const headers = { origin, 'x-agy-powertools': 'web', 'content-type': 'application/json' };
+    const invoke = extra => fetch(url, { method: 'POST', headers: { ...headers, ...extra }, body: JSON.stringify(body), signal: AbortSignal.timeout(3000) });
+    const denied = await invoke({});
+    assert.equal(denied.status, 401);
+    await denied.text();
+    const forged = await invoke({ authorization: 'Bearer fixture-only', origin: 'https://example.com' });
+    assert.equal(forged.status, 403);
+    await forged.text();
+    const accepted = await invoke({ authorization: 'Bearer fixture-only' });
+    assert.equal(accepted.status, 200);
+    assert.deepEqual(await accepted.json(), { id: 1, result: { conversationId: 'sample' } });
+  } finally {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
