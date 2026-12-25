@@ -1,31 +1,73 @@
-# agy-powertools-mods-mobile-web
+<p align="center">
+  <img src="assets/logo.svg" alt="Mobile Web Access Logo" width="76" height="76" />
+</p>
 
-English | [简体中文](README.md)
+<h1 align="center">agy-powertools-mods-mobile-web</h1>
 
-A standalone **Antigravity 2.0 plugin for LAN mobile & browser access** (local & SSH) over HTTPS/HTTP2, built in full compliance with the [Agy Powertools Companion Plugin Guide](https://github.com/WhiteBr1ck/agy-powertools/blob/main/docs/COMPANION_PLUGINS.md).
+<p align="center">
+  <strong>Standalone Antigravity 2.0 Plugin for LAN Mobile &amp; Browser Access (Local &amp; SSH)</strong><br />
+  Pure Node.js HTTPS/HTTP2 Gateway · QR Onboarding · Full-Screen PWA · Optional Read-Only Agy Powertools Bridge
+</p>
 
-- **Works standalone**: No Agy Powertools installation required to access local and SSH Antigravity sessions from phones or browsers on the same LAN.
-- **Optional read-only Powertools bridge**: When official `agy-powertools` is installed side-by-side, this plugin read-only bridges context rings, usage stats, transcript search, host UI localization, and free thinking translation into mobile web sessions—**without modifying any Powertools files**, automatically falling back to standalone web mode if upstream internals change.
-
----
-
-## Features
-
-- **Pure Node.js HTTPS/HTTP2 Gateway**: Zero external npm dependencies and no platform-specific binaries; handles Antigravity's long-lived streaming subscriptions with proper HTTP/2 multiplexing and flow control.
-- **Local & SSH Remote Access**:
-  - Local access (default port `8898`): auto-discovers the local Antigravity upstream port and LAN IP.
-  - SSH remote access (default port `8897`): forwards remote Antigravity web sessions via SSH ControlMaster tunnels with host switching in the panel.
-- **Token Auth & QR Code**: First visit with `?t=<token>` sets an authenticated `agygate` cookie; built-in QR code generation, one-click link copy, and token rotation.
-- **Local Root CA Management**: Generates and reuses a persistent local root CA, supports macOS one-click local trust, and serves `/__agy/ca.crt` for iOS/Android onboarding.
-- **Dual UI Entrypoints**:
-  - **Native Sidecar Aux Pane**: Standard Antigravity `SIDECAR_UI_ENTRYPOINT_AUX_PANE` panel; requires no debug port.
-  - **Optional Left Sidebar Quick Button**: When a local debug port is available, mounts a pure-DOM button marked with `data-agy-ext-root="mobile-web"` under the Powertools entry.
+<p align="center">
+  <a href="README.md">简体中文</a> | English
+</p>
 
 ---
 
-## Installation & Uninstallation
+## Screenshots
 
-Requires **Node.js >= 22.13**.
+### Mobile LAN &amp; SSH Web Access (Installable as a Full-Screen PWA)
+
+<p align="center">
+  <img src="docs/images/mobile-preview.png" alt="Mobile LAN and SSH web access screenshots: sidebar & projects, chat & inline stats, context breakdown, usage dashboard & heatmap" width="100%" />
+</p>
+
+Scan the QR code from any phone or browser on the same LAN to access local or SSH remote Antigravity sessions: switch projects, stream live conversations, fork responses, inspect context breakdown rings, usage heatmaps, and free thinking translation—or add to your home screen as a full-screen PWA.
+
+---
+
+### Desktop Control Panel (Native Sidecar Aux Pane + Optional Left Sidebar Button)
+
+<p align="center">
+  <img src="docs/images/panel-preview.png" alt="Desktop Mobile Web Access Sidecar panel screenshot" width="66%" />
+</p>
+
+- **Native Sidecar Aux Pane**: Built on Antigravity's official `SIDECAR_UI_ENTRYPOINT_AUX_PANE` protocol—works without any debug port to toggle local access (default `8898`) and SSH web access (default `8897`), switch SSH hosts, show QR codes, copy links, rotate tokens, and trust the local root CA.
+- **Optional Left Sidebar Quick Button**: When the local debug port is enabled, mounts a pure-DOM quick button with a live running status dot beneath the Powertools sidebar entry (marked with `data-agy-ext-root="mobile-web"`).
+
+---
+
+## Standalone vs. With Official Agy Powertools
+
+This is a **standalone Antigravity 2.0 plugin** that does not require Powertools to work, while adhering strictly to the [Agy Powertools Companion Plugin Guide](https://github.com/WhiteBr1ck/agy-powertools/blob/main/docs/COMPANION_PLUGINS.md):
+
+| Capability | Standalone (This Plugin Only) | With Official Agy Powertools (Read-Only Bridge) |
+| --- | :---: | :---: |
+| LAN HTTPS/HTTP2 access to local Antigravity | ✅ | ✅ |
+| SSH remote web forwarding &amp; host switching | ✅ | ✅ |
+| QR code, token auth, Cookie sessions &amp; local CA | ✅ | ✅ |
+| Full-screen PWA &amp; 6+ multiplexed streaming connections | ✅ | ✅ |
+| Mobile context rings, usage dashboard, heatmap &amp; search | — | ✅ (read-only bridge) |
+| Mobile UI localization, compact layout &amp; free thinking translation | — | ✅ (read-only bridge) |
+| Mutates official Powertools files or `settings.json` | Never | Never (auto-adapts on upstream updates, falls back gracefully) |
+
+---
+
+## Key Features
+
+- **Pure Node.js HTTPS/HTTP2 Gateway**: Zero external npm dependencies and no native binaries; proper HTTP/2 multiplexing and backpressure so long-lived subscriptions never starve interactive actions.
+- **Local &amp; SSH Dual Modes**:
+  - Local mode (default port `8898`): auto-discovers the local Antigravity upstream port, LAN IP, and `csrfToken`.
+  - SSH mode (default port `8897`): forwards remote dev machines via SSH ControlMaster tunnels with instant host switching.
+- **Token Auth &amp; Instant Rotation**: Visiting with `?t=<token>` sets an authenticated `agygate` cookie; rotating the token invalidates all existing links and sessions immediately.
+- **Persistent Local Root CA**: Reuses a single local CA across restarts; one-click macOS trust setup plus `/__agy/ca.crt` download for iOS/Android.
+
+---
+
+## Installation &amp; Uninstallation
+
+Requires **Node.js >= 22.13** (no `npm install` needed).
 
 ### Install
 
@@ -35,7 +77,15 @@ cd agy-powertools-mods-mobile-web
 node scripts/install.mjs
 ```
 
-Restart Antigravity to load the **Mobile Web Access** sidecar panel.
+Restart Antigravity and open the **Mobile Web Access** sidecar panel (or click the left sidebar quick button) to enable LAN or SSH web access.
+
+### First-Time Phone Setup
+
+1. Toggle **Local LAN access** (or **SSH remote web access**) in the panel, click **QR code**, and scan with your phone.
+2. To remove browser TLS warnings and enable full-screen PWA installation:
+   - **iPhone / iPad (Safari)**: Download `/__agy/ca.crt` → install the profile in *Settings → General → VPN & Device Management* → enable full trust in *Settings → General → About → Certificate Trust Settings*.
+   - **Android**: Download `/__agy/ca.crt` and install it as a CA certificate under *Settings → Security → Encryption & credentials → Install a certificate → CA certificate*.
+   - **Install as PWA**: Once trusted, choose *Add to Home Screen* in your mobile browser.
 
 ### Uninstall
 
@@ -43,24 +93,32 @@ Restart Antigravity to load the **Mobile Web Access** sidecar panel.
 node scripts/uninstall.mjs
 ```
 
-- Stops gateway processes owned by this plugin, removes its registration from `~/.gemini/config/config.json`, and deletes `~/.gemini/config/plugins/agy-powertools-mods-mobile-web/`. Never touches `agy-powertools` or other plugins.
-- Keeps `~/.gemini/antigravity/plugin_data/agy-powertools-mods-mobile-web/` and `~/.agyhub/` by default; pass `--purge-data` to remove plugin data as well.
+- Cleanly stops gateway processes registered by this plugin, unregisters it from `~/.gemini/config/config.json`, and removes `~/.gemini/config/plugins/agy-powertools-mods-mobile-web/`. Never touches `agy-powertools` or other plugins.
+- Preserves `~/.gemini/antigravity/plugin_data/agy-powertools-mods-mobile-web/` and `~/.agyhub/` by default; pass `--purge-data` to remove private plugin data as well.
 
 ---
 
-## Security Scope & Runtime Disclosure
+## Testing
+
+```bash
+npm test
+```
+
+Runs 120+ unit and integration tests covering HTTP/2 multiplexing, UDS RPC isolation, CA generation/reuse, read-only Powertools bridging and fallback, side-by-side install/uninstall, and settings isolation.
+
+---
+
+## Security Scope &amp; Runtime Disclosure
 
 1. **Zero mutation of Antigravity or Powertools**: Never patches `app.asar`, never modifies `~/.gemini/config/plugins/agy-powertools/`, and never writes to Powertools' `settings.json`.
 2. **Local paths accessed**:
-   - Read/write own data: `~/.gemini/antigravity/plugin_data/agy-powertools-mods-mobile-web/` and `~/.agyhub/` (gateway config, local CA, PID state).
-   - Read-only (optional bridge): `~/.gemini/config/plugins/agy-powertools/` and non-secret metadata in `~/.gemini/antigravity/plugin_data/agy-powertools/`.
-   - Read-only transcripts (for bridged mobile stats/search): `~/.gemini/antigravity/`.
-3. **Credential red lines**:
-   - Never reads, exports, or touches OAuth/Refresh Tokens or OS keyring entries belonging to Powertools or any other plugin.
-   - Mobile thinking translation uses only the free engine and never accesses paid provider API keys.
-   - Mobile web RPC is strictly allowlisted to read-only telemetry/search and isolated display preferences; CDP, arbitrary filesystem access, and command execution are never exposed.
+   - Read/write own data: `~/.gemini/antigravity/plugin_data/agy-powertools-mods-mobile-web/` and `~/.agyhub/` (gateway config, persistent local CA, PID state).
+   - Read-only (optional bridge when Powertools is installed): `~/.gemini/config/plugins/agy-powertools/`, non-secret settings/pricing metadata in `~/.gemini/antigravity/plugin_data/agy-powertools/`, and local transcripts under `~/.gemini/antigravity/`.
+3. **Credential &amp; UI safety red lines**:
+   - Never reads, exports, or accesses OAuth/Refresh Tokens or OS keyring entries belonging to Powertools or any other plugin.
+   - Mobile thinking translation uses only the free engine; all mobile RPC endpoints are strictly allowlisted and read-only (except isolated display preferences), never exposing CDP, arbitrary file I/O, or shell execution, and `messageEdit` is locked to `false` on mobile web.
+   - Sidecar UI binds strictly to `127.0.0.1` with constant-time `X-Sidecar-Token` checks and builds all UI exclusively via safe DOM APIs (zero `innerHTML` / `eval`).
 4. **Network scope**:
-   - Sidecar UI binds strictly to `127.0.0.1` with constant-time `X-Sidecar-Token` verification.
    - LAN HTTPS/HTTP2 gateway listens only when explicitly enabled by the user and requires token/cookie authentication on every request.
    - Zero telemetry, zero silent remote code fetching or execution.
 
