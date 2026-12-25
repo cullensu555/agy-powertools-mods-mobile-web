@@ -44,12 +44,25 @@ Scan the QR code from any phone or browser on the same LAN to access local or SS
 
 ### Desktop Control Panel (Native Sidecar Aux Pane + Optional Left Sidebar Button)
 
-<p align="center">
-  <img src="docs/images/panel-preview.png" alt="Desktop Mobile Web Access Sidecar panel screenshot" width="66%" />
-</p>
+<table>
+  <tr>
+    <th width="38%">Left Sidebar Quick Entry</th>
+    <th width="62%">Standalone Control Panel (Modal / Sidecar Aux Pane)</th>
+  </tr>
+  <tr>
+    <td align="center" valign="middle">
+      <img src="docs/images/sidebar-entry.png" alt="Left sidebar Mobile Web quick button right beneath Powertools with running status dot" width="100%" />
+      <p>Mounts right beneath <strong>Powertools</strong> in the left sidebar (or beneath Plugins when running standalone). Shows a green dot only while active—hover to see active ports, click once to open the panel.</p>
+    </td>
+    <td align="center" valign="middle">
+      <img src="docs/images/panel-preview.png" alt="Desktop Mobile Web Access Sidecar panel screenshot" width="100%" />
+      <p>Available both in the one-click modal and Antigravity's native right-hand <strong>Aux Pane</strong> to toggle local (<code>8898</code>) &amp; SSH (<code>8897</code>) web access, switch SSH hosts, show QR codes, copy links, rotate tokens, and trust the local CA.</p>
+    </td>
+  </tr>
+</table>
 
-- **Native Sidecar Aux Pane**: Built on Antigravity's official `SIDECAR_UI_ENTRYPOINT_AUX_PANE` protocol—works without any debug port to toggle local access (default `8898`) and SSH web access (default `8897`), switch SSH hosts, show QR codes, copy links, rotate tokens, and trust the local root CA.
-- **Optional Left Sidebar Quick Button**: When the local debug port is enabled, mounts a pure-DOM quick button with a live running status dot beneath the Powertools sidebar entry (marked with `data-agy-ext-root="mobile-web"`).
+- **Native Sidecar Aux Pane**: Built on Antigravity's official `SIDECAR_UI_ENTRYPOINT_AUX_PANE` protocol—works without any debug port.
+- **Optional Left Sidebar Quick Button**: Auto-mounts when the local debug port is enabled (marked with `data-agy-ext-root="mobile-web"` and pixel-aligned to native sidebar items); can be toggled off anytime in the panel.
 
 ---
 

@@ -44,12 +44,25 @@
 
 ### 桌面端独立控制面板（Sidecar Aux Pane + 可选左侧栏快捷入口）
 
-<p align="center">
-  <img src="docs/images/panel-preview.png" alt="桌面端 Mobile Web Access 独立控制面板预览" width="66%" />
-</p>
+<table>
+  <tr>
+    <th width="38%">左侧栏一键快捷入口</th>
+    <th width="62%">独立控制面板（弹窗 / 右侧 Aux Pane）</th>
+  </tr>
+  <tr>
+    <td align="center" valign="middle">
+      <img src="docs/images/sidebar-entry.png" alt="左侧栏 Powertools 正下方的网页访问快捷入口与运行状态绿点" width="100%" />
+      <p>安装后自动出现在左侧栏 <strong>Powertools</strong> 正下方（未装 Powertools 时挂在「插件」下方），开启网关时右侧亮绿点，悬停可查看已开启端口，点击一次直接弹出控制面板。</p>
+    </td>
+    <td align="center" valign="middle">
+      <img src="docs/images/panel-preview.png" alt="桌面端 Mobile Web Access 独立控制面板预览" width="100%" />
+      <p>支持在弹窗或 Antigravity 原生右侧 <strong>Aux Pane</strong> 面板中一键开关本机（<code>8898</code>）与 SSH（<code>8897</code>）网页访问、切换 SSH 主机、展示二维码、复制链接、重置口令与信任本地根证书。</p>
+    </td>
+  </tr>
+</table>
 
-- **右侧原生面板（Aux Pane）**：走 Antigravity 官方 Sidecar 协议，不依赖本地调试端口，随时一键开关本机访问（默认 `8898`）与 SSH 远端网页访问（默认 `8897`）、切换 SSH 主机、展示二维码、复制链接、重置口令与一键信任本机根证书。
-- **左侧栏快捷入口（可选）**：当本地调试端口开启时，在左侧栏 Powertools 下方自动挂载一个带运行状态绿点的「网页访问」按钮（严格标记 `data-agy-ext-root="mobile-web"`），一点即开。
+- **右侧原生面板（Aux Pane）**：走 Antigravity 官方 Sidecar 协议，不依赖本地调试端口，随时可用。
+- **左侧栏快捷入口（可选）**：当本地调试端口开启时自动挂载（严格标记 `data-agy-ext-root="mobile-web"`，像素级对齐原生导航样式），也可在面板中随时关闭。
 
 ---
 
