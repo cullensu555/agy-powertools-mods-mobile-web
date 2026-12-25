@@ -5,13 +5,28 @@
 <h1 align="center">agy-powertools-mods-mobile-web</h1>
 
 <p align="center">
-  <strong>Antigravity 2.0 局域网手机与网页访问插件（本机 + SSH）</strong><br />
-  纯 Node.js HTTPS/HTTP2 网关 · 扫码直连 · 可装为全屏 PWA · 独立可用，搭配官方 Agy Powertools 自动只读增强
+  <strong>Antigravity 2.0 局域网手机与网页访问插件（支持 Google Enterprise · 本机 + SSH）</strong><br />
+  突破官方手机端不支持 Enterprise 账号的限制 · 纯局域网 HTTPS/HTTP2 直连 · 可同步 Agy Powertools 增强 UI · 全屏 PWA
 </p>
 
 <p align="center">
   简体中文 | <a href="README_EN.md">English</a>
 </p>
+
+---
+
+## 为什么选择本插件？（对比官方手机端）
+
+官方 Antigravity 手机端目前**不支持 Google Enterprise 企业账号**，且依赖云端中继与基础原生界面。本插件通过本地纯 Node.js HTTPS/HTTP2 网关直连你本机或 SSH 远端运行中的 Antigravity，提供以下核心优势：
+
+| 对比维度 | 官方 Antigravity 手机端 | 本插件（Mobile Web Access） |
+| --- | --- | --- |
+| **Google Enterprise 企业账号** | ❌ 暂不支持 | ✅ **完整支持**（直接复用本机/远端已登录会话，个人/Workspace/Enterprise 均可用） |
+| **网络与数据隐私** | 依赖云端中转 | ✅ **纯局域网点对点直连**，数据不出内网、零第三方中转、局域网低延迟 |
+| **SSH 远端开发机访问** | 依赖远程支持 | ✅ **原生支持 SSH 隧道转发**（独立 `8897` 端口，面板内一键切换多台开发机） |
+| **Powertools UI 增强同步** | ❌ 仅基础原生界面 | ✅ **只读自动同步 Powertools 增强能力**（上下文圆环、用量统计与热力图、全文搜索、汉化、思考块展开与免费思考翻译等） |
+| **端侧设备与安装门槛** | 需下载 App（受商店地区/系统限制） | ✅ **全平台浏览器扫码即用**（iPhone / Android / iPad / 局域网电脑），支持装为全屏 PWA |
+| **对官方 Powertools 的侵入性** | — | ✅ **可完全独立运行**；搭配官方 Powertools 时零修改本体，自动跟随上游升级 |
 
 ---
 
@@ -44,22 +59,25 @@
 
 | 能力 | 仅安装本插件（独立模式） | 同时安装官方原版 Agy Powertools（只读桥接模式） |
 | --- | :---: | :---: |
+| Google Enterprise / Workspace / 个人账号全部可用 | ✅ | ✅ |
 | 局域网 HTTPS/HTTP2 访问本机 Antigravity | ✅ | ✅ |
 | SSH 远端开发机网页转发与主机切换 | ✅ | ✅ |
 | 二维码、口令鉴权、Cookie 登录、本地 CA 根证书 | ✅ | ✅ |
 | 手机浏览器全屏 PWA 与 6+ 长连接流式不断流 | ✅ | ✅ |
 | 手机端上下文拆解圆环、用量统计、热力图与全文搜索 | — | ✅（只读自动桥接） |
-| 手机端界面汉化、紧凑排版与免费思考过程翻译 | — | ✅（只读自动桥接） |
+| 手机端界面汉化、紧凑排版、思考块展开与免费思考翻译 | — | ✅（只读自动桥接） |
 | 修改官方 Powertools 本体或 `settings.json` | 绝不修改 | 绝不修改（官方升级后自动适配，异常自动降级） |
 
 ---
 
 ## 核心特性
 
+- **完整兼容 Google Enterprise 账号**：直接代理本地客户端和已认证的 SSH 远端会话，不受官方手机端账号类型限制，企业内网开发环境也能用手机随时看进度、发指令。
 - **纯 Node.js HTTPS/HTTP2 网关**：零外部 npm 依赖、零原生二进制，原生 HTTP/2 多路复用与流控，彻底避免 HTTP/1.1 六连接槽位占满导致的「能看不能操作」。
 - **本机 + SSH 远端双通道**：
   - 本机模式（默认端口 `8898`）：自动发现本机 Antigravity 上游端口、局域网 IP 与 `csrfToken`。
   - SSH 模式（默认端口 `8897`）：通过 SSH ControlMaster 隧道转发远端开发机界面，面板内直接下拉切换主机。
+- **Powertools 桌面 UI 偏好与增强同步**：检测到本机已安装官方 Powertools 时，自动只读继承桌面语言、紧凑排版、思考块默认展开等习惯，并把上下文窗口圆环、用量概览热力图、子智能体统计、全文搜索等能力一并带到手机端（网页端单独调整的样式偏好保存在本插件私有目录，绝不反向污染 Powertools 配置）。
 - **口令鉴权 + 即时轮换**：首次带 `?t=<口令>` 访问自动签发 `agygate` Cookie；在面板点击「重新生成」后旧链接与旧登录立即失效。
 - **持久本地根证书（CA）**：自动生成并长期复用本地根 CA，避免手机反复重装证书；支持 macOS 一键安装本机信任，手机直接通过 `https://<局域网IP>:<端口>/__agy/ca.crt` 下载安装。
 

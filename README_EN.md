@@ -5,13 +5,28 @@
 <h1 align="center">agy-powertools-mods-mobile-web</h1>
 
 <p align="center">
-  <strong>Standalone Antigravity 2.0 Plugin for LAN Mobile &amp; Browser Access (Local &amp; SSH)</strong><br />
-  Pure Node.js HTTPS/HTTP2 Gateway · QR Onboarding · Full-Screen PWA · Optional Read-Only Agy Powertools Bridge
+  <strong>Standalone Antigravity 2.0 Plugin for LAN Mobile &amp; Browser Access (Google Enterprise Supported · Local &amp; SSH)</strong><br />
+  Works with Google Enterprise accounts unsupported by the official mobile app · Direct LAN HTTPS/HTTP2 · Syncs Agy Powertools UI · Full-Screen PWA
 </p>
 
 <p align="center">
   <a href="README.md">简体中文</a> | English
 </p>
+
+---
+
+## Why Use This Plugin? (vs. Official Antigravity Mobile App)
+
+The official Antigravity mobile app currently **does not support Google Enterprise accounts**, relies on cloud relay, and only provides the stock interface. This plugin runs a pure Node.js HTTPS/HTTP2 gateway directly in front of your local or SSH Antigravity session:
+
+| Feature | Official Antigravity Mobile App | This Plugin (Mobile Web Access) |
+| --- | --- | --- |
+| **Google Enterprise Accounts** | ❌ Not supported | ✅ **Fully supported** (works with Personal, Workspace &amp; Enterprise sessions already signed in locally/over SSH) |
+| **Network &amp; Data Privacy** | Cloud-relayed | ✅ **Direct LAN HTTPS/HTTP2** — traffic stays on your local network with low latency and zero third-party relay |
+| **SSH Remote Dev Machines** | Limited to official remote support | ✅ **Built-in SSH tunnel forwarding** (dedicated port `8897` with instant multi-host switching in the panel) |
+| **Powertools UI &amp; Preference Sync** | ❌ Stock UI only | ✅ **Read-only sync of Powertools enhancements** (context breakdown rings, usage dashboard &amp; heatmap, transcript search, i18n, auto-expanded thinking &amp; free thinking translation) |
+| **Device &amp; App Store Friction** | Requires native app install / store availability | ✅ **Any browser on LAN** (iPhone / Android / iPad / desktop), installable as a full-screen PWA |
+| **Coupling with Powertools** | — | ✅ **Works standalone**; zero mutation of official Powertools when installed side-by-side |
 
 ---
 
@@ -44,22 +59,25 @@ This is a **standalone Antigravity 2.0 plugin** that does not require Powertools
 
 | Capability | Standalone (This Plugin Only) | With Official Agy Powertools (Read-Only Bridge) |
 | --- | :---: | :---: |
+| Google Enterprise / Workspace / Personal accounts | ✅ | ✅ |
 | LAN HTTPS/HTTP2 access to local Antigravity | ✅ | ✅ |
 | SSH remote web forwarding &amp; host switching | ✅ | ✅ |
 | QR code, token auth, Cookie sessions &amp; local CA | ✅ | ✅ |
 | Full-screen PWA &amp; 6+ multiplexed streaming connections | ✅ | ✅ |
 | Mobile context rings, usage dashboard, heatmap &amp; search | — | ✅ (read-only bridge) |
-| Mobile UI localization, compact layout &amp; free thinking translation | — | ✅ (read-only bridge) |
+| Mobile UI localization, compact layout, auto-expand &amp; free thinking translation | — | ✅ (read-only bridge) |
 | Mutates official Powertools files or `settings.json` | Never | Never (auto-adapts on upstream updates, falls back gracefully) |
 
 ---
 
 ## Key Features
 
+- **Full Google Enterprise Compatibility**: Proxies your active local or SSH Antigravity session directly, bypassing official mobile app account-tier restrictions so enterprise developers can monitor and steer tasks from their phones on the LAN.
 - **Pure Node.js HTTPS/HTTP2 Gateway**: Zero external npm dependencies and no native binaries; proper HTTP/2 multiplexing and backpressure so long-lived subscriptions never starve interactive actions.
 - **Local &amp; SSH Dual Modes**:
   - Local mode (default port `8898`): auto-discovers the local Antigravity upstream port, LAN IP, and `csrfToken`.
   - SSH mode (default port `8897`): forwards remote dev machines via SSH ControlMaster tunnels with instant host switching.
+- **Powertools UI &amp; Preference Sync**: When official Agy Powertools is installed, read-only inherits your desktop language, compact layout, and thinking-block preferences, and brings Powertools' context rings, usage heatmap, subagent telemetry, and transcript search straight to your phone (mobile-side tweaks stay isolated in this plugin's own `plugin_data`).
 - **Token Auth &amp; Instant Rotation**: Visiting with `?t=<token>` sets an authenticated `agygate` cookie; rotating the token invalidates all existing links and sessions immediately.
 - **Persistent Local Root CA**: Reuses a single local CA across restarts; one-click macOS trust setup plus `/__agy/ca.crt` download for iOS/Android.
 
