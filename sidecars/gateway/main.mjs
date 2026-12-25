@@ -102,7 +102,14 @@ async function main() {
   const sidebarEntry = createSidebarEntryController({
     getState: async () => {
       const st = await controller({ method: 'gateway.status' }).catch(() => null);
-      const running = Boolean(st?.web?.running || st?.ssh_web?.running);
+      const lang = pluginSettings.resolveLanguage();
+      const activeParts = [];
+      if (st?.web?.running) activeParts.push(lang === 'en' ? `Local :${st.web.port}` : `本机 :${st.web.port}`);
+      if (st?.ssh_web?.running) activeParts.push(`SSH :${st.ssh_web.port}`);
+      const running = activeParts.length > 0;
+      const tooltip = running
+        ? (lang === 'en' ? `Mobile Web running (${activeParts.join(', ')})` : `网页访问已开启（${activeParts.join('、')}）`)
+        : (lang === 'en' ? 'Mobile Web Access (disabled)' : '网页访问（未开启）');
       const panelUrl = closeWebUi.origin && closeWebUi.token
         ? `${closeWebUi.origin}/?token=${encodeURIComponent(closeWebUi.token)}&embed=1`
         : '';
@@ -110,7 +117,8 @@ async function main() {
         enabled: pluginSettings.get().sidebarEntryEnabled !== false,
         panelUrl,
         running,
-        language: pluginSettings.resolveLanguage(),
+        tooltip,
+        language: lang,
       };
     },
   });
