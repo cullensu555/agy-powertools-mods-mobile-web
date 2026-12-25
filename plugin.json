@@ -1,6 +1,6 @@
 {
   "name": "agy-powertools-mods-mobile-web",
-  "displayName": "Mobile Web Access",
+  "displayName": "agy-powertools-mods-mobile-web",
   "version": "1.0.0",
   "author": "cullensu555",
   "description": "局域网手机与网页访问插件（支持 Google Enterprise，本机 + SSH）：纯 Node.js HTTPS/HTTP2 网关、扫码直连与全屏 PWA，可独立运行并在安装 Powertools 时只读同步增强 UI。",
