@@ -3,6 +3,6 @@
   "displayName": "Mobile Web Access",
   "version": "1.0.0",
   "author": "cullensu555",
-  "description": "LAN mobile & browser access (local & SSH) over HTTPS/HTTP2 with QR code, token auth, CA setup, and optional read-only Agy Powertools web UI bridge.",
+  "description": "局域网手机与网页访问插件（支持 Google Enterprise，本机 + SSH）：纯 Node.js HTTPS/HTTP2 网关、扫码直连与全屏 PWA，可独立运行并在安装 Powertools 时只读同步增强 UI。",
   "logo": "assets/logo.svg"
 }

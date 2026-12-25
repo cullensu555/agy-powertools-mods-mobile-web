@@ -9,7 +9,7 @@
   },
   "restart_policy": "always",
   "display_name": "Mobile Web Access",
-  "description": "LAN HTTPS/HTTP2 mobile & browser access for local and SSH Antigravity sessions.",
+  "description": "局域网手机与网页访问插件（支持 Google Enterprise，本机 + SSH）：纯 Node.js HTTPS/HTTP2 网关与全屏 PWA。",
   "has_web_ui": true,
   "agent_permissions": {
     "allows_user_interactions": false
