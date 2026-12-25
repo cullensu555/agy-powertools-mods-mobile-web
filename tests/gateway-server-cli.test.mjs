@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import http2 from 'node:http2';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { execFile } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -380,6 +381,98 @@ test('controller: createGatewayController 默认入口直连纯 JS 网关（不�
       assert.equal(s2.web.running, false);
     } finally {
       await runCliSubprocess(['stop'], home).catch(() => {});
+    }
+  });
+});
+
+test('server: /main.js 单飞缓存、上游 gzip 解压打补丁、浏览器 gzip 与 304 协商，及 powertools.js 压缩缓存', async () => {
+  await withTempDir('agy-cache-e2e-', async root => {
+    const certDir = join(root, 'certs');
+    const bundle = await ensureCerts(certDir, { ips: ['127.0.0.1'], disableLegacyLookup: true });
+    mkdirSync(join(root, 'web'), { recursive: true });
+    const ptPayload = '/* powertools */ ' + 'var x=1;\n'.repeat(2000);
+    writeFileSync(join(root, 'web', 'powertools-web.js'), ptPayload);
+
+    let mainHits = 0;
+    const rawMainJs = '(function(){var DemoComp=function(){};' + 'var pad="hello";\n'.repeat(500) + '}).call(this);';
+    const upstreamServer = http.createServer((req, res) => {
+      if (req.url === '/main.js') {
+        mainHits += 1;
+        const gz = gzipSync(Buffer.from(rawMainJs, 'utf8'));
+        res.writeHead(200, { 'Content-Type': 'application/javascript', 'Content-Encoding': 'gzip' });
+        res.end(gz);
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise(resolve => upstreamServer.listen(0, '127.0.0.1', resolve));
+    const upstreamPort = upstreamServer.address().port;
+
+    const token = '1122334455667788';
+    const gw = await startGatewayServer({
+      port: 0,
+      host: '127.0.0.1',
+      certBundle: bundle,
+      tokenSource: new TokenSource(token, token),
+      caPem: bundle.caPem,
+      sshWeb: false,
+      home: root,
+      gatewayRoot: root,
+      findUpstream: async () => upstreamPort,
+    });
+    const client = http2.connect(`https://127.0.0.1:${gw.port}`, { ca: bundle.caPem });
+    try {
+      // 并发 3 次请求 /main.js：必须单飞合并为 1 次上游请求，且返回 gzip + ETag + 注入后的补丁
+      const [r1, r2, r3] = await Promise.all([
+        h2Request(client, { ':path': '/main.js', ':method': 'GET', cookie: `agygate=${token}`, 'accept-encoding': 'gzip' }),
+        h2Request(client, { ':path': '/main.js', ':method': 'GET', cookie: `agygate=${token}`, 'accept-encoding': 'gzip' }),
+        h2Request(client, { ':path': '/main.js', ':method': 'GET', cookie: `agygate=${token}` }),
+      ]);
+      assert.equal(mainHits, 1);
+      assert.equal(r1.status, 200);
+      assert.equal(r1.headers['content-encoding'], 'gzip');
+      assert.ok(r1.headers.etag);
+      const unzipped = gunzipSync(r1.body).toString('utf8');
+      assert.ok(unzipped.includes('__agyScopeExports'));
+      assert.equal(r2.status, 200);
+      assert.equal(r3.headers['content-encoding'], undefined);
+      assert.equal(r3.body.toString('utf8'), unzipped);
+
+      // 带 If-None-Match 命中 ETag -> 304 Not Modified
+      const r304 = await h2Request(client, {
+        ':path': '/main.js',
+        ':method': 'GET',
+        cookie: `agygate=${token}`,
+        'if-none-match': r1.headers.etag,
+      });
+      assert.equal(r304.status, 304);
+      assert.equal(r304.body.length, 0);
+      assert.equal(mainHits, 1);
+
+      // powertools.js 同样支持 gzip + ETag 304
+      const pt1 = await h2Request(client, {
+        ':path': '/__agy/powertools.js',
+        ':method': 'GET',
+        cookie: `agygate=${token}`,
+        'accept-encoding': 'gzip',
+      });
+      assert.equal(pt1.status, 200);
+      assert.equal(pt1.headers['content-encoding'], 'gzip');
+      assert.equal(gunzipSync(pt1.body).toString('utf8'), ptPayload);
+      assert.ok(pt1.body.length < Buffer.byteLength(ptPayload) / 2);
+
+      const pt304 = await h2Request(client, {
+        ':path': '/__agy/powertools.js',
+        ':method': 'GET',
+        cookie: `agygate=${token}`,
+        'if-none-match': pt1.headers.etag,
+      });
+      assert.equal(pt304.status, 304);
+    } finally {
+      client.close();
+      await gw.close();
+      await new Promise(resolve => upstreamServer.close(resolve));
     }
   });
 });

@@ -1,6 +1,6 @@
 {
   "name": "agy-powertools-mods-mobile-web",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "license": "MIT",
   "description": "Standalone Antigravity plugin for LAN mobile & browser access (local & SSH) over HTTPS/HTTP2 with QR code, token auth & CA setup. Optionally bridges Agy Powertools web UI read-only when installed.",
