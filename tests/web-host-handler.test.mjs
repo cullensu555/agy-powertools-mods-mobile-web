@@ -187,6 +187,47 @@ test('危险原生操作方法在网页 RPC 白名单中被严格拒绝', () => 
   assert.deepEqual(validateWebHostRequest({ id: 9, method: 'proxy.status' }), { id: 9, method: 'proxy.status' });
 });
 
+test('dashboard / turn.toolDetails / quota.history / customCss.get / settings.reset 参数白名单严格校验', () => {
+  assert.deepEqual(
+    validateWebHostRequest({
+      id: 20,
+      method: 'dashboard',
+      force: true,
+      compactRows: true,
+      knownDataVersion: 3,
+      accountKey: 'user-a',
+      deviceFilter: 'all',
+      appDataDir: '/private',
+    }),
+    {
+      id: 20,
+      method: 'dashboard',
+      force: true,
+      compactRows: true,
+      knownDataVersion: 3,
+      accountKey: 'user-a',
+      deviceFilter: 'all',
+    },
+  );
+  assert.throws(() => validateWebHostRequest({ id: 21, method: 'dashboard', force: 'yes' }));
+  assert.throws(() => validateWebHostRequest({ id: 22, method: 'dashboard', knownDataVersion: 0 }));
+  assert.deepEqual(
+    validateWebHostRequest({ id: 23, method: 'turn.toolDetails', conversationId: 'conv-1', stepIndexStart: 12 }),
+    { id: 23, method: 'turn.toolDetails', conversationId: 'conv-1', stepIndexStart: 12 },
+  );
+  assert.throws(() => validateWebHostRequest({ id: 24, method: 'turn.toolDetails', conversationId: '../bad', stepIndexStart: 0 }));
+  assert.throws(() => validateWebHostRequest({ id: 25, method: 'turn.toolDetails', conversationId: 'conv-1', stepIndexStart: -1 }));
+  assert.deepEqual(validateWebHostRequest({ id: 26, method: 'quota.history' }), { id: 26, method: 'quota.history' });
+  assert.deepEqual(validateWebHostRequest({ id: 27, method: 'customCss.get', themeId: 'nord_dark' }), { id: 27, method: 'customCss.get', themeId: 'nord_dark' });
+  assert.throws(() => validateWebHostRequest({ id: 28, method: 'customCss.get', themeId: '../etc/passwd' }));
+  assert.deepEqual(validateWebHostRequest({ id: 29, method: 'settings.reset' }), { id: 29, method: 'settings.reset' });
+  assert.deepEqual(validateWebHostRequest({ id: 30, method: 'mods.list' }), { id: 30, method: 'mods.list' });
+  assert.deepEqual(validateWebHostRequest({ id: 31, method: 'acpSources.list', force: true }), { id: 31, method: 'acpSources.list', force: true });
+  assert.throws(() => validateWebHostRequest({ id: 32, method: 'acpSources.list', force: '1' }));
+  assert.deepEqual(validateWebHostRequest({ id: 33, method: 'beta.providersList' }), { id: 33, method: 'beta.providersList' });
+  assert.deepEqual(validateWebHostRequest({ id: 34, method: 'update.status' }), { id: 34, method: 'update.status' });
+});
+
 test('真实回环HTTP验证内部网关认证与来源拒绝，测试后关闭监听', async () => {
   const handler = createWebHostHandler({ origin, authenticate: req => req.headers.authorization === 'Bearer fixture-only', handlers: { state: request => ({ conversationId: request.conversationId }) } });
   const server = createServer(handler);

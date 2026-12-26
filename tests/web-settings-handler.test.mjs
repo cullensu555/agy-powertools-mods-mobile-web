@@ -124,7 +124,7 @@ test('网页传输允许 settings.set 但拒绝宿主危险操作', async () => 
   });
   await send(JSON.stringify({ id: 1, method: 'settings.set', settings: { compact: false } }));
   assert.equal(received[0].result.compact, false);
-  for (const method of ['settings.save', 'settings.reset', 'proxy.set', 'gateway.start', 'accounts.switch']) {
+  for (const method of ['settings.save', 'proxy.set', 'gateway.start', 'accounts.switch']) {
     await assert.rejects(send(JSON.stringify({ id: 2, method })), /不支持/);
   }
   assert.equal(calls, 1);

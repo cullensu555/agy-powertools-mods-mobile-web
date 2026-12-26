@@ -116,20 +116,21 @@ test('内部请求头仅选择服务端配置的 web/ssh_web 范围', async t =>
   assert.equal(webOnly.calls.length, 0);
 });
 
-test('settings/state 正常返回，settings 不泄漏桌面配置', async t => {
+test('settings/state 正常返回，settings 不泄漏桌面私有配置并锁定 messageEdit=false', async t => {
   const f = await fixture(t);
   assert.deepEqual((await invoke(f)).body, { id: 1, result: { scope: 'web', conversationId: 'sample' } });
   const settings = await invoke(f, { body: { id: 2, method: 'settings.get' } });
   assert.equal(settings.status, 200);
   assert.equal(settings.body.result.language, 'zh-CN');
-  assert.equal(settings.body.result.customCssEnabled, false);
+  assert.equal(settings.body.result.customCssEnabled, true);
+  assert.equal(settings.body.result.messageEdit, false);
   assert.ok(!Object.hasOwn(settings.body.result, 'appDataDir'));
   assert.equal(settings.headers['cache-control'], 'no-store');
 });
 
-test('请求限制 32768 字节，响应限制 1 MiB，异常不暴露内部路径', async t => {
+test('请求限制 32768 字节，响应限制 16 MiB，异常不暴露内部路径', async t => {
   const f = await fixture(t, { handlersForScope: () => ({
-    state: () => 'x'.repeat(1024 * 1024), dashboard: () => { throw new Error('/private/hidden'); }
+    state: () => 'x'.repeat(16 * 1024 * 1024), dashboard: () => { throw new Error('/private/hidden'); }
   }) });
   assert.equal((await invoke(f, { body: 'x'.repeat(32769), headers: { 'content-length': 32769 } })).status, 413);
   assert.equal((await invoke(f, { chunks: ['x'.repeat(16384), 'x'.repeat(16385)] })).status, 413);

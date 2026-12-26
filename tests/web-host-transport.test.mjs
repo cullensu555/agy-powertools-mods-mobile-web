@@ -64,8 +64,8 @@ test('超时会取消fetch，不留下请求', async () => {
   await assert.rejects(send(raw, 5), /aborted/);
 });
 
-test('响应体超过1MiB时拒绝', async () => {
-  const send = createWebHostTransport(config, { location, fetch: async () => new Response('x'.repeat(1024 * 1024 + 1), { headers: { 'Content-Type': 'application/json' } }) });
+test('响应体超过16MiB时拒绝', async () => {
+  const send = createWebHostTransport(config, { location, fetch: async () => new Response('x'.repeat(16 * 1024 * 1024 + 1), { headers: { 'Content-Type': 'application/json' } }) });
   await assert.rejects(send(raw), /响应过大/);
 });
 

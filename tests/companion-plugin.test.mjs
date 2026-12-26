@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PLUGIN_ID, pluginPaths } from '../lib/plugin-paths.mjs';
 import { createPluginSettingsStore, createWebSettingsStore } from '../lib/plugin-settings.mjs';
-import { discoverPowertools, loadPowertoolsBridge, buildBridgedMobileBundle } from '../lib/powertools-bridge.mjs';
+import { discoverPowertools, loadPowertoolsBridge, buildBridgedMobileBundle, readCustomCssReadOnly } from '../lib/powertools-bridge.mjs';
+import { createGatewayWebRuntime } from '../lib/gateway-web-runtime.mjs';
 import { renderAuxPaneHtml, startSidecarWebUi } from '../lib/sidecar-ui.mjs';
 import { buildSidebarEntryScript } from '../lib/sidebar-entry.mjs';
 import { installPlugin } from '../scripts/install.mjs';
@@ -119,11 +120,166 @@ test('plugin-settings：设置读写严格隔离在本插件目录，绝不写 P
 
     const webSettings = createWebSettingsStore({ home });
     assert.equal(webSettings.get().autoExpandThinking, true);
-    webSettings.set({ compact: true });
+    webSettings.set({ compact: true, language: 'zh-CN' });
     assert.equal(webSettings.get().compact, true);
+    assert.equal(webSettings.get().language, 'zh-CN');
+
+    // reset 只清本插件覆写，重新完整继承桌面端 Powertools 设置
+    const afterReset = webSettings.reset();
+    assert.equal(afterReset.compact, false);
+    assert.equal(afterReset.language, 'en');
+    assert.equal(afterReset.autoExpandThinking, true);
 
     // 验证官方 Powertools settings.json 字节级未改动
     assert.equal(readFileSync(paths.powertoolsSettingsPath, 'utf8'), ptOriginal);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('readCustomCssReadOnly：只读加载主题、拒绝符号链接逃逸且零写盘', () => {
+  const home = makeTempHome();
+  try {
+    const ptData = join(home, 'pt-data');
+    mkdirSync(join(ptData, 'themes'), { recursive: true });
+    writeFileSync(join(ptData, 'custom.css'), 'body { --test-a: 1; }');
+    writeFileSync(join(ptData, 'themes', 'ocean.css'), 'body { --test-b: 2; }');
+
+    assert.equal(readCustomCssReadOnly({ dataDir: ptData, themeId: 'default' }).css, 'body { --test-a: 1; }');
+    assert.equal(readCustomCssReadOnly({ dataDir: ptData, themeId: 'ocean' }).css, 'body { --test-b: 2; }');
+    assert.equal(
+      readCustomCssReadOnly({ dataDir: ptData, themeId: 'builtin-x', builtinThemes: { 'builtin-x': { css: 'body{}' } } }).css,
+      'body{}',
+    );
+
+    const outside = join(home, 'secret.css');
+    writeFileSync(outside, 'secret');
+    symlinkSync(outside, join(ptData, 'themes', 'evil.css'));
+    assert.equal(readCustomCssReadOnly({ dataDir: ptData, themeId: 'evil' }).css, '');
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('gateway-web-runtime：dashboard 不做 500 条截断、保留 errors、支持 compactRows 与增量复用', async () => {
+  const home = makeTempHome();
+  try {
+    const paths = pluginPaths(home);
+    mkdirSync(paths.powertoolsDataDir, { recursive: true });
+    mkdirSync(join(home, '.agyhub'), { recursive: true });
+    writeFileSync(join(home, '.agyhub', 'config.json'), JSON.stringify({ token: '0123456789abcdef' }));
+    writeFileSync(paths.powertoolsSettingsPath, JSON.stringify({ includeCliUsage: true, includeT3Acp: true }));
+    writeFileSync(join(paths.powertoolsDataDir, 'ai-providers.json'), JSON.stringify({
+      version: 1,
+      providers: [{ id: 'p1', name: 'Demo', protocol: 'openai', baseUrl: 'https://api.example.test', apiKey: 'should-not-leak', models: ['m1'] }],
+    }));
+
+    const allReqs = Array.from({ length: 1200 }, (_, i) => ({
+      id: `req-${i}`,
+      conversationId: 'conv-1',
+      timestampMs: 1_700_000_000_000 + i * 1000,
+      model: 'Gemini Neon',
+      inputTokens: 1000,
+      cacheReadTokens: 800,
+      outputTokens: 200,
+      status: i < 15 ? 'error' : 'success',
+      error: i < 15 ? 'rate-limited' : undefined,
+      source: i % 10 === 0 ? 'cli' : 'app',
+      projectName: 'demo-proj',
+    }));
+    const allErrors = allReqs.slice(0, 15);
+    let lastDashOpts = null;
+    let capturedHandlersForScope = null;
+
+    const fakeBridge = {
+      available: true,
+      mode: 'bridged',
+      version: '2.20.22',
+      cacheBust: 'v1',
+      nativeBundleHash: () => 'h1',
+      declaredNativeNames: () => ['A'],
+      nativeSource: () => '/* ok */',
+      pricedSession: s => s,
+      parseSessionData: () => ({ conversationId: 'conv-1', turns: [], requests: [] }),
+      parseTurnToolDetails: (cid, step) => ({ conversationId: cid, stepIndexStart: step, toolCount: 2, toolCalls: [{ name: 'read_file' }] }),
+      usageDashboard: (_dir, opts) => {
+        lastDashOpts = opts;
+        return { requests: allReqs, errors: allErrors, totalRequests: allReqs.length, totalErrors: allErrors.length, days: [{ date: '2026-12-26', requests: 1200, tokens: 2400000 }], updatedAtMs: 12345 };
+      },
+      encodeCompactRows: rows => ({ v: 1, n: rows.length, d: [], c: [] }),
+      createPricingStore: () => ({ get: () => ({ rates: [] }) }),
+      createExchangeRateStore: () => ({ getRates: () => ({ CNY: 7.2 }) }),
+      estimateCost: () => 0.05,
+      createQuotaTracker: () => ({
+        samples: () => [{ bucketId: 'weekly', resetTimeMs: 9999999999999 }],
+        allBurnHistory: () => ({ weekly: [1, 2] }),
+        snapshots: () => ({ 'a@example.test': { observedAt: 100 } }),
+        timeline: () => [],
+        accounts: () => [],
+        emailAt: () => '',
+      }),
+      listCompanionMods: () => ({ ok: true, mods: [{ id: 'agy-powertools-mods-mobile-web', installed: true }], counts: { total: 1, installed: 1, curated: 0 } }),
+      discoverExternalAcpSources: () => [{ id: 'acp-1', name: 'Demo ACP' }],
+    };
+
+    const webSettings = createWebSettingsStore({ home });
+    const runtime = createGatewayWebRuntime({
+      home,
+      settings: webSettings,
+      controller: async () => ({ available: true, legacyActive: false, web: { running: true, port: 18898 }, ssh_web: { running: false } }),
+      fetchBundle: async () => 'var A=1;',
+      loadBridge: async () => fakeBridge,
+      createInternalHost: ({ handlersForScope }) => {
+        capturedHandlersForScope = handlersForScope;
+        return { start: async () => {}, stop: async () => {} };
+      },
+    });
+    runtime.enable();
+    await runtime.tick();
+
+    const handlers = await capturedHandlersForScope('web');
+    // 1. 全量非压缩模式：返回全部 1200 条与 15 条错误
+    const full = handlers.dashboard({ force: false, compactRows: false });
+    assert.equal(full.requests.length, 1200);
+    assert.equal(full.errors.length, 15);
+    assert.equal(full.truncated, false);
+    assert.equal(full.requests[0].source, 'cli');
+    assert.equal(full.requests[0].projectName, 'demo-proj');
+    assert.equal(full.quotaSamples.length, 1);
+    assert.equal(lastDashOpts.includeCli, true);
+    assert.equal(lastDashOpts.includeT3Acp, true);
+
+    // 2. compactRows 模式：返回列式压缩且总数为 1200
+    const compact = handlers.dashboard({ force: false, compactRows: true });
+    assert.equal(compact.compactRequests.n, 1200);
+    assert.equal(compact.errors.length, 15);
+
+    // 3. knownDataVersion 命中返回 unchanged
+    const incremental = handlers.dashboard({ force: false, compactRows: true, knownDataVersion: full.dataVersion });
+    assert.equal(incremental.unchanged, true);
+    assert.equal(incremental.requests, undefined);
+    assert.equal(incremental.compactRequests, undefined);
+
+    // 4. turn.toolDetails / quota.history / mods.list / acpSources.list / beta.providersList / update.status 正常响应且绝不泄漏 apiKey
+    const details = handlers['turn.toolDetails']({ conversationId: 'conv-1', stepIndexStart: 4 });
+    assert.equal(details.toolCount, 2);
+    const qh = handlers['quota.history']();
+    assert.deepEqual(qh.history, { weekly: [1, 2] });
+    const mods = handlers['mods.list']();
+    assert.equal(mods.ok, true);
+    assert.equal(mods.mods.length, 1);
+    const acp = handlers['acpSources.list']({ force: false });
+    assert.equal(acp.sources.length, 1);
+    const providers = handlers['beta.providersList']();
+    assert.equal(providers.ok, true);
+    assert.equal(providers.providers[0].name, 'Demo');
+    assert.equal(providers.providers[0].hasApiKey, true);
+    assert.equal(Object.hasOwn(providers.providers[0], 'apiKey'), false);
+    assert.equal(JSON.stringify(providers).includes('should-not-leak'), false);
+    const upd = handlers['update.status']();
+    assert.equal(upd.status, 'idle');
+
+    await runtime.stop();
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
