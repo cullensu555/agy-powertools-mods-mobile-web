@@ -91,6 +91,7 @@ This is a **standalone Antigravity 2.0 plugin** that does not require Powertools
   - Local mode (default port `8898`): auto-discovers the local Antigravity upstream port, LAN IP, and `csrfToken`.
   - SSH mode (default port `8897`): forwards remote dev machines via SSH ControlMaster tunnels with instant host switching.
 - **Powertools UI &amp; Preference Sync**: When official Agy Powertools is installed, read-only inherits your desktop language, compact layout, and thinking-block preferences, and brings Powertools' context rings, usage heatmap, subagent telemetry, and transcript search straight to your phone (mobile-side tweaks stay isolated in this plugin's own `plugin_data`).
+- **Generic UI Sidecar Proxy &amp; Badge Protocol (v1.0.3+)**: Exposes running local UI sidecars over same-origin authenticated HTTPS at `/__agy/sidecars/<id>/` without leaking loopback ports or internal secrets, intercepts `sidecar://` links with responsive full-screen mobile sheets, back-gesture dismissal, and `agy:open-conversation` routing; UI sidecars declaring `show_in_toolbar: true` in `sidecar.json` appear automatically in the sidebar and can optionally serve `GET /api/badge` for live counter badges and status dots.
 - **Token Auth &amp; Instant Rotation**: Visiting with `?t=<token>` sets an authenticated `agygate` cookie; rotating the token invalidates all existing links and sessions immediately.
 - **Persistent Local Root CA**: Reuses a single local CA across restarts; one-click macOS trust setup plus `/__agy/ca.crt` download for iOS/Android.
 
