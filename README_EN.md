@@ -92,8 +92,8 @@ This is a **standalone Antigravity 2.0 plugin** that does not require Powertools
   - SSH mode (default port `8897`): forwards remote dev machines via SSH ControlMaster tunnels with instant host switching.
 - **Powertools UI &amp; Preference Sync**: When official Agy Powertools is installed, read-only inherits your desktop language, compact layout, and thinking-block preferences, and brings Powertools' context rings, usage heatmap, subagent telemetry, and transcript search straight to your phone (mobile-side tweaks stay isolated in this plugin's own `plugin_data`).
 - **Generic UI Sidecar Proxy &amp; Badge Protocol (v1.0.3+)**: Exposes running local UI sidecars over same-origin authenticated HTTPS at `/__agy/sidecars/<id>/` without leaking loopback ports or internal secrets, intercepts `sidecar://` links with responsive full-screen mobile sheets, back-gesture dismissal, and `agy:open-conversation` routing; UI sidecars declaring `show_in_toolbar: true` in `sidecar.json` appear automatically in the sidebar and can optionally serve `GET /api/badge` for live counter badges and status dots.
-- **Token Auth &amp; Instant Rotation**: Visiting with `?t=<token>` sets an authenticated `agygate` cookie; rotating the token invalidates all existing links and sessions immediately.
-- **Persistent Local Root CA**: Reuses a single local CA across restarts; one-click macOS trust setup plus `/__agy/ca.crt` download for iOS/Android.
+- **Token Auth &amp; Instant Rotation**: Visiting with `?t=<token>` sets an `HttpOnly; Secure; SameSite=Lax` `agygate` cookie, verified using constant-time comparison; rotating the token invalidates all existing links and sessions immediately.
+- **Scoped Local Root CA**: Newly generated local root CAs expire after **1 year** and enforce `critical` X.509 **Name Constraints** (`pathlen:0`) restricted strictly to `localhost`, `.local`, loopback, and private LAN subnets—preventing impersonation of public websites. Supports one-click macOS trust setup plus `/__agy/ca.crt` download for iOS/Android.
 
 ---
 
@@ -109,11 +109,13 @@ cd agy-powertools-mods-mobile-web
 node scripts/install.mjs
 ```
 
-Restart Antigravity and open the **Mobile Web Access** sidecar panel (or click the left sidebar quick button) to enable LAN or SSH web access.
+Restart Antigravity. **Gateway access is disabled by default after installation** and does not bind `0.0.0.0` automatically; open the **Mobile Web Access** sidecar panel (or click the left sidebar quick button) to enable LAN or SSH web access manually.
 
 ### First-Time Phone Setup
 
-1. Toggle **Local LAN access** (or **SSH remote web access**) in the panel, click **QR code**, and scan with your phone.
+> **⚠️ Security Warning**: The access link (`?t=<token>`) and QR code grant full control over your running Antigravity session — **anyone who obtains the link can operate Antigravity, including instructing the agent to read/write workspace files and execute commands**. Only enable this on trusted LANs and never share the link; if you suspect exposure, click **Regenerate** immediately to invalidate existing links and sessions.
+
+1. Manually toggle **Local LAN access** (or **SSH remote web access**) in the panel, click **QR code**, and scan with your phone.
 2. To remove browser TLS warnings and enable full-screen PWA installation:
    - **iPhone / iPad (Safari)**: Download `/__agy/ca.crt` → install the profile in *Settings → General → VPN & Device Management* → enable full trust in *Settings → General → About → Certificate Trust Settings*.
    - **Android**: Download `/__agy/ca.crt` and install it as a CA certificate under *Settings → Security → Encryption & credentials → Install a certificate → CA certificate*.
@@ -126,6 +128,12 @@ node scripts/uninstall.mjs
 ```
 
 - Cleanly stops gateway processes registered by this plugin, unregisters it from `~/.gemini/config/config.json`, and removes `~/.gemini/config/plugins/agy-powertools-mods-mobile-web/`. Never touches `agy-powertools` or other plugins.
+- **Automatic Local Root CA Cleanup**: By default, uninstall attempts to remove `Antigravity Local CA` from the local OS trust store (macOS Keychain / Windows CurrentUser Root store). Pass `--keep-cert` to keep it when reinstalling, or run `node lib/gateway-cli.mjs untrust-cert` standalone.
+- **Manual Root CA Removal (Desktop &amp; Mobile)** *(uninstalling on desktop cannot remotely remove profiles installed on phones)*:
+  - **macOS**: Open *Keychain Access* → search for `Antigravity Local CA` under *login* and *System* keychains → right-click and delete.
+  - **Windows**: Run `certmgr.msc` → *Trusted Root Certification Authorities → Certificates* → delete `Antigravity Local CA`.
+  - **iPhone / iPad**: *Settings → General → VPN & Device Management* → remove the `Antigravity Local CA` profile (and check *Settings → General → About → Certificate Trust Settings*).
+  - **Android**: *Settings → Security → Encryption & credentials → Trusted credentials → User* → locate and remove `Antigravity Local CA`.
 - Preserves `~/.gemini/antigravity/plugin_data/agy-powertools-mods-mobile-web/` and `~/.agyhub/` by default; pass `--purge-data` to remove private plugin data as well.
 
 ---
@@ -150,8 +158,10 @@ Runs 120+ unit and integration tests covering HTTP/2 multiplexing, UDS RPC isola
    - Never reads, exports, or accesses OAuth/Refresh Tokens or OS keyring entries belonging to Powertools or any other plugin.
    - Mobile thinking translation uses only the free engine; all mobile RPC endpoints are strictly allowlisted and read-only (except isolated display preferences), never exposing CDP, arbitrary file I/O, or shell execution, and `messageEdit` is locked to `false` on mobile web.
    - Sidecar UI binds strictly to `127.0.0.1` with constant-time `X-Sidecar-Token` checks and builds all UI exclusively via safe DOM APIs (zero `innerHTML` / `eval`).
-4. **Network scope**:
-   - LAN HTTPS/HTTP2 gateway listens only when explicitly enabled by the user and requires token/cookie authentication on every request.
+4. **Network &amp; Auth Scope**:
+   - Disabled by default after install (`web_enabled: false`); binds LAN HTTPS/HTTP2 ports only when explicitly enabled by the user, with constant-time token verification and `HttpOnly; Secure; SameSite=Lax` cookies.
+   - **Access Link Risk**: Anyone holding the `?t=<token>` access link or QR code can operate your Antigravity session, including having the agent execute commands. Keep the link private and rotate the token immediately if exposed.
+   - Local root CAs are issued with a 1-year validity and `critical` Name Constraints (`pathlen:0`) restricted to `localhost`, `.local`, loopback, and private LAN subnets.
    - Zero telemetry, zero silent remote code fetching or execution.
 
 ---

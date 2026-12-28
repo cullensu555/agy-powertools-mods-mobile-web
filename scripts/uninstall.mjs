@@ -3,9 +3,17 @@ import { existsSync, lstatSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { atomicWriteFile } from '../lib/atomic-fs.mjs';
+import { defaultCertDir } from '../lib/gateway-cert.mjs';
+import { manualCertRemovalGuide, removeTrust } from '../lib/gateway-trust.mjs';
 import { PLUGIN_ID, pluginPaths } from '../lib/plugin-paths.mjs';
 
-export function uninstallPlugin({ home, purgeData = false } = {}) {
+export async function uninstallPlugin({
+  home,
+  purgeData = false,
+  keepCert = false,
+  removeTrustFn = removeTrust,
+  log,
+} = {}) {
   const paths = pluginPaths(home);
 
   // 先尝试使用已安装的网关 CLI 安全停止仅由本插件登记的网关进程
@@ -18,6 +26,34 @@ export function uninstallPlugin({ home, purgeData = false } = {}) {
         env: { ...process.env, HOME: paths.home },
       });
     } catch {}
+  }
+
+  // 默认尝试自动移除本机系统信任列表中的本地根证书（如未安装则静默跳过，失败也不阻塞卸载）
+  const certDir = defaultCertDir({ home: paths.home });
+  let certCleanup = {
+    ok: true,
+    removed: false,
+    needsManual: false,
+    reason: 'skipped',
+    sha1: '',
+    guide: manualCertRemovalGuide(),
+  };
+  if (!keepCert) {
+    try {
+      certCleanup = await removeTrustFn(certDir, {
+        home: paths.home,
+        log: typeof log === 'function' ? log : () => {},
+      });
+    } catch {
+      certCleanup = {
+        ok: false,
+        removed: false,
+        needsManual: true,
+        reason: 'error',
+        sha1: '',
+        guide: manualCertRemovalGuide(),
+      };
+    }
   }
 
   // 从 config.json 移除本插件注册，不动其他插件
@@ -42,27 +78,52 @@ export function uninstallPlugin({ home, purgeData = false } = {}) {
     if (!st.isSymbolicLink()) rmSync(paths.dataDir, { recursive: true, force: true });
   }
 
-  return { ok: true, id: PLUGIN_ID, removedDir: paths.installedDir, purgedData: Boolean(purgeData) };
+  return {
+    ok: true,
+    id: PLUGIN_ID,
+    removedDir: paths.installedDir,
+    purgedData: Boolean(purgeData),
+    certCleanup,
+  };
 }
 
 const isDirectRun = process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
 if (isDirectRun) {
-  try {
-    const args = process.argv.slice(2);
-    const homeIdx = args.indexOf('--home');
-    const home = homeIdx >= 0 ? args[homeIdx + 1] : undefined;
-    const purgeData = args.includes('--purge-data');
-    const result = uninstallPlugin({ home, purgeData });
-    if (args.includes('--json')) {
-      console.log(JSON.stringify(result));
-    } else {
-      console.log(`已卸载 ${result.id}`);
-      if (!purgeData) {
-        console.log('说明：插件私有设置与 ~/.agyhub 证书/口令已保留；如需一并清除私有数据可加 --purge-data。');
+  (async () => {
+    try {
+      const args = process.argv.slice(2);
+      const homeIdx = args.indexOf('--home');
+      const home = homeIdx >= 0 ? args[homeIdx + 1] : undefined;
+      const purgeData = args.includes('--purge-data');
+      const keepCert = args.includes('--keep-cert');
+      const wantJson = args.includes('--json');
+      const result = await uninstallPlugin({
+        home,
+        purgeData,
+        keepCert,
+        log: wantJson ? () => {} : msg => console.log(msg),
+      });
+      if (wantJson) {
+        console.log(JSON.stringify(result));
+      } else {
+        console.log(`已卸载 ${result.id}`);
+        if (!purgeData) {
+          console.log('说明：插件私有设置与 ~/.agyhub 证书/口令文件已保留；如需一并清除私有数据可加 --purge-data。');
+        }
+        if (result.certCleanup?.removed) {
+          console.log('本机系统信任列表中的本地根证书已自动移除。');
+        } else if (result.certCleanup?.needsManual) {
+          console.log('注意：本机系统信任列表中的本地根证书未能自动完全移除，请手动删除。');
+        }
+        console.log('');
+        console.log('【重要：移除电脑与手机上已安装的根证书】');
+        for (const line of result.certCleanup?.guide || manualCertRemovalGuide()) {
+          console.log(line);
+        }
       }
+    } catch (err) {
+      console.error('卸载失败：' + (err?.message || err));
+      process.exitCode = 1;
     }
-  } catch (err) {
-    console.error('卸载失败：' + (err?.message || err));
-    process.exitCode = 1;
-  }
+  })();
 }

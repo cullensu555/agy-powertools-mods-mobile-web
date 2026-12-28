@@ -91,9 +91,9 @@
   - 本机模式（默认端口 `8898`）：自动发现本机 Antigravity 上游端口、局域网 IP 与 `csrfToken`。
   - SSH 模式（默认端口 `8897`）：通过 SSH ControlMaster 隧道转发远端开发机界面，面板内直接下拉切换主机。
 - **Powertools 桌面 UI 偏好与增强同步**：检测到本机已安装官方 Powertools 时，自动只读继承桌面语言、紧凑排版、思考块默认展开等习惯，并把上下文窗口圆环、用量概览热力图、子智能体统计、全文搜索等能力一并带到手机端（网页端单独调整的样式偏好保存在本插件私有目录，绝不反向污染 Powertools 配置）。
-- **口令鉴权 + 即时轮换**：首次带 `?t=<口令>` 访问自动签发 `agygate` Cookie；在面板点击「重新生成」后旧链接与旧登录立即失效。
+- **口令鉴权 + 即时轮换**：首次带 `?t=<口令>` 访问自动签发 `HttpOnly; Secure; SameSite=Lax` 的 `agygate` Cookie，所有口令校验均采用固定耗时比对；在面板点击「重新生成」后旧链接与旧登录立即失效。
 - **通用 UI Sidecar 插件同源代理与角标协议（v1.0.3+）**：在已鉴权的同端口路径 `/__agy/sidecars/<id>/` 下为本机运行中的界面插件提供 HTTPS 反向代理（绝不暴露内部端口与秘钥），自动拦截 `sidecar://` 链接并支持移动端全屏抽屉、侧滑返回与 `agy:open-conversation` 会话跳转；在 `sidecar.json` 声明 `show_in_toolbar: true` 的界面插件会自动出现在左侧栏，并可选通过标准 `GET /api/badge` 接口同步未读红圈数字与在线状态。
-- **持久本地根证书（CA）**：自动生成并长期复用本地根 CA，避免手机反复重装证书；支持 macOS 一键安装本机信任，手机直接通过 `https://<局域网IP>:<端口>/__agy/ca.crt` 下载安装。
+- **受限本地根证书（CA）**：新生成的本地根 CA 有效期缩短为 **1 年**，并附带 `critical` X.509 **Name Constraints**（`pathlen:0`，仅允许签发 `localhost`、`.local` 及私网/回环局域网 IP，无法冒充任何公网域名或公网 IP）；支持 macOS 一键安装本机信任，手机直接通过 `https://<局域网IP>:<端口>/__agy/ca.crt` 下载安装。
 
 ---
 
@@ -109,11 +109,13 @@ cd agy-powertools-mods-mobile-web
 node scripts/install.mjs
 ```
 
-安装完成后重启 Antigravity，打开右侧插件面板 **Mobile Web Access**（或点击左侧栏「网页访问」）即可开启服务。
+安装完成后重启 Antigravity。**安装后网关默认关闭**，不会自动监听 `0.0.0.0`；请打开右侧插件面板 **Mobile Web Access**（或点击左侧栏「网页访问」）手动开启服务。
 
 ### 手机首次访问指引
 
-1. 在电脑端面板中开启 **本机局域网访问**（或 **SSH 远端网页访问**），点击 **二维码** 用手机扫码打开。
+> **⚠️ 安全提示**：访问链接中的 `?t=<口令>` 与二维码等同于当前 Antigravity 会话的完整操作权限——**任何拿到访问链接的人都可以直接操作你的 Antigravity，包括发送指令让智能体读写工作区文件与执行命令**。请仅在可信局域网内使用，切勿将链接或二维码泄露给他人；如怀疑泄露，请立即在面板点击「重新生成」口令，旧链接与旧登录将即刻失效。
+
+1. 在电脑端面板中手动开启 **本机局域网访问**（或 **SSH 远端网页访问**），点击 **二维码** 用手机扫码打开。
 2. 若希望浏览器不再提示自签名证书警告（以及将网页添加到主屏幕作为全屏 PWA 使用），可安装本地根证书：
    - **iPhone / iPad（Safari）**：点击面板中的「下载证书」或访问 `https://<IP>:<端口>/__agy/ca.crt` → 允许下载描述文件 → 打开系统「设置 → 通用 → VPN 与设备管理」安装描述文件 → 进入「设置 → 通用 → 关于本机 → 证书信任设置」开启完全信任。
    - **Android**：下载根证书后，在系统「设置 → 安全 → 加密与凭据 → 安装证书 → CA 证书」中选择安装。
@@ -126,7 +128,13 @@ node scripts/uninstall.mjs
 ```
 
 - 自动安全停止仅由本插件登记的网关进程，从 `~/.gemini/config/config.json` 移除注册并删除 `~/.gemini/config/plugins/agy-powertools-mods-mobile-web/`，**不会影响 `agy-powertools` 或其他插件**。
-- 默认保留 `~/.gemini/antigravity/plugin_data/agy-powertools-mods-mobile-web/` 与 `~/.agyhub/`（根证书与口令）；如需一并清除插件私有数据，追加 `--purge-data`。
+- **自动清理本机系统根证书**：卸载时默认尝试从本机系统信任库（macOS 钥匙串 / Windows 用户根存储）移除 `Antigravity Local CA` 根证书（如仅临时重装想保留证书，可加 `--keep-cert`；也可单独运行 `node lib/gateway-cli.mjs untrust-cert`）。
+- **如何手动移除电脑与手机上的根证书**（卸载脚本无法远程删除手机上的证书，请一并清理）：
+  - **macOS**：打开「钥匙串访问」→ 在「登录」和「系统」钥匙串中搜索 `Antigravity Local CA` → 右键删除。
+  - **Windows**：运行 `certmgr.msc` →「受信任的根证书颁发机构 → 证书」→ 删除 `Antigravity Local CA`。
+  - **iPhone / iPad**：系统「设置 → 通用 → VPN 与设备管理」→ 删除 `Antigravity Local CA` 描述文件（并检查「设置 → 通用 → 关于本机 → 证书信任设置」）。
+  - **Android**：系统「设置 → 安全 → 加密与凭据 → 受信任的凭据 → 用户」→ 找到 `Antigravity Local CA` 并移除。
+- 默认保留 `~/.gemini/antigravity/plugin_data/agy-powertools-mods-mobile-web/` 与 `~/.agyhub/`（口令与本地证书文件）；如需一并清除插件私有数据，追加 `--purge-data`。
 
 ---
 
@@ -153,8 +161,10 @@ npm test
    - **绝不读取、导出或接触 OAuth / Refresh Token 或系统钥匙串（Keychain）中的任何 API 密钥**。
    - 手机端思考过程翻译仅走免费通道，不接触用户付费模型凭据；网页端所有 RPC 均经过严格白名单校验，不暴露 CDP、任意文件读写或命令执行接口，并默认锁定 `messageEdit: false` 避免无文件快照误回退。
    - Sidecar UI 仅监听 `127.0.0.1` 并强制 `X-Sidecar-Token` 常量时间校验；所有前端 DOM 均采用纯安全 DOM API 构建（零 `innerHTML` / `eval`）。
-4. **网络范围**：
-   - 局域网 HTTPS/HTTP2 网关仅在用户手动开启后监听本机局域网端口，所有请求强制口令或 Cookie 鉴权。
+4. **网络与认证范围**：
+   - 安装后默认关闭（`web_enabled: false`），仅在用户于面板手动开启后监听局域网 HTTPS/HTTP2 端口；所有请求强制固定耗时口令比对或 `HttpOnly; Secure; SameSite=Lax` Cookie 鉴权。
+   - **高权限提示**：拿到访问链接（含 `?t=<口令>`）或二维码的人可以操作你的 Antigravity，包括让智能体执行命令。请妥善保管链接，必要时随时轮换口令。
+   - 本地根证书有效期为 1 年并启用 `critical` Name Constraints（`pathlen:0`），仅允许签发 `localhost`、`.local` 及私网/回环局域网地址，限制私钥泄露风险。
    - 零遥测，无任何静默远程代码拉取或自动执行。
 
 ---

@@ -27,12 +27,12 @@ function withTempHome(fn) {
   }
 }
 
-test('默认配置与 Rust Config::default 完全一致', () => {
+test('默认配置安全关闭网关监听，需用户手动开启', () => {
   const cfg = GatewayConfig.default();
   assert.deepEqual(cfg.toJSON(), {
     web_port: 8898,
     token: '',
-    web_enabled: true,
+    web_enabled: false,
     ssh_enabled: false,
     ssh_web_enabled: false,
     ssh_web_port: 8897,
@@ -105,11 +105,29 @@ test('老配置迁移：缺 schema 或 schema < 2 时强制关闭 ssh_enabled �
     assert.equal(cfg.web_port, 18898);
     assert.equal(cfg.token, 'abcdef0123456789');
     assert.equal(cfg.zh_enabled, true);
-    // 缺失字段按 serde 缺省值补齐
-    assert.equal(cfg.web_enabled, true);
+    // 缺失字段按缺省值补齐（默认关闭，不主动监听）
+    assert.equal(cfg.web_enabled, false);
     assert.equal(cfg.usage_enabled, true);
     assert.equal(cfg.ssh_web_enabled, false);
     assert.equal(cfg.ssh_web_port, 8897);
+  });
+});
+
+test('已显式开启 web_enabled=true 的现有配置在升级加载时保持开启', () => {
+  withTempHome(home => {
+    const dir = join(home, '.agyhub');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, 'config.json'),
+      JSON.stringify({
+        token: 'abcdef0123456789',
+        web_enabled: true,
+        schema: 2,
+      }),
+    );
+
+    const cfg = GatewayConfig.load({ home });
+    assert.equal(cfg.web_enabled, true);
   });
 });
 

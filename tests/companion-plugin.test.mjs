@@ -16,7 +16,7 @@ function makeTempHome() {
   return mkdtempSync(join(tmpdir(), 'agy-mw-test-'));
 }
 
-test('installPlugin 与 uninstallPlugin：并排安装且不破坏 agy-powertools', () => {
+test('installPlugin 与 uninstallPlugin：并排安装且不破坏 agy-powertools，卸载时尝试清理本地根证书', async () => {
   const home = makeTempHome();
   try {
     const paths = pluginPaths(home);
@@ -36,14 +36,38 @@ test('installPlugin 与 uninstallPlugin：并排安装且不破坏 agy-powertool
     assert.equal(cfgAfterInstall.plugins['agy-powertools'].enabled, true);
     assert.equal(cfgAfterInstall.plugins[PLUGIN_ID].enabled, true);
 
-    const removed = uninstallPlugin({ home, purgeData: true });
+    const removeCalls = [];
+    const removed = await uninstallPlugin({
+      home,
+      purgeData: true,
+      removeTrustFn: async dir => {
+        removeCalls.push(dir);
+        return { ok: true, removed: true, needsManual: false, reason: 'removed', sha1: '', guide: [] };
+      },
+    });
     assert.equal(removed.ok, true);
+    assert.equal(removed.certCleanup.removed, true);
+    assert.equal(removeCalls.length, 1);
     assert.equal(existsSync(paths.installedDir), false);
     // 官方 agy-powertools 目录与注册项完好无损
     assert.equal(existsSync(join(paths.powertoolsDir, 'plugin.json')), true);
     const cfgAfterUninstall = JSON.parse(readFileSync(paths.configPath, 'utf8'));
     assert.equal(cfgAfterUninstall.plugins['agy-powertools'].enabled, true);
     assert.equal(Object.hasOwn(cfgAfterUninstall.plugins, PLUGIN_ID), false);
+
+    // 传入 keepCert: true 时跳过根证书移除
+    const keepCalls = [];
+    installPlugin({ home });
+    const removedKeep = await uninstallPlugin({
+      home,
+      keepCert: true,
+      removeTrustFn: async () => {
+        keepCalls.push(1);
+        return { ok: true, removed: true, needsManual: false, reason: 'removed', sha1: '', guide: [] };
+      },
+    });
+    assert.equal(removedKeep.ok, true);
+    assert.equal(keepCalls.length, 0);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

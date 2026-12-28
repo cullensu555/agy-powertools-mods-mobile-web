@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ensureCerts } from '../lib/gateway-cert.mjs';
 import { GatewayConfig } from '../lib/gateway-config.mjs';
-import { TokenSource, startGatewayServer, tokenOk } from '../lib/gateway-server.mjs';
+import { TokenSource, safeTokenEqual, startGatewayServer, tokenOk } from '../lib/gateway-server.mjs';
 import { collectSshHosts, parseSubcommand, runCli } from '../lib/gateway-cli.mjs';
 import { createGatewayController } from '../lib/gateway-controller.mjs';
 
@@ -139,11 +139,14 @@ test('server: HTTP/2 多路复用（6 条永不结束流并存时短请求秒返
       const unauthBundle = await h2Request(client, { ':path': '/__agy/powertools.js', ':method': 'GET' });
       assert.equal(unauthBundle.status, 401);
 
-      // 3. 带 ?t= 首次访问首页：返回 200、注入 powertools.js、并种 agygate Cookie
+      // 3. 带 ?t= 首次访问首页：返回 200、注入 powertools.js、并种带 HttpOnly + Secure + SameSite=Lax 的 agygate Cookie
       const authHome = await h2Request(client, { ':path': `/?t=${token}`, ':method': 'GET' });
       assert.equal(authHome.status, 200);
       const setCookie = String(authHome.headers['set-cookie'] || '');
       assert.ok(setCookie.includes(`agygate=${token}`));
+      assert.match(setCookie, /\bHttpOnly\b/);
+      assert.match(setCookie, /\bSecure\b/);
+      assert.match(setCookie, /\bSameSite=Lax\b/);
       assert.ok(authHome.body.toString('utf8').includes('/__agy/powertools.js'));
 
       // 4. 仅凭 Cookie 访问 bundle -> 200
@@ -233,8 +236,13 @@ test('server: HTTP/2 多路复用（6 条永不结束流并存时短请求秒返
   });
 });
 
-test('server: tokenOk 精确匹配口令并拒绝拼接与伪装路径', () => {
+test('server: safeTokenEqual 与 tokenOk 固定耗时精确匹配口令并拒绝拼接与伪装路径', () => {
   const token = 'test-key-1234';
+  assert.equal(safeTokenEqual(token, token), true);
+  assert.equal(safeTokenEqual('test-key-123', token), false);
+  assert.equal(safeTokenEqual('test-key-12345', token), false);
+  assert.equal(safeTokenEqual('', token), false);
+  assert.equal(safeTokenEqual(token, ''), false);
   assert.equal(tokenOk([], '/__agy/powertools.js?t=test-key-1234', token), true);
   assert.equal(tokenOk([['cookie', 'foo=1; agygate=test-key-1234']], '/__agy/powertools.js', token), true);
   assert.equal(tokenOk([], '/__agy/powertools.js', token), false);
