@@ -67,6 +67,9 @@ test('inject: HTML 注入仅在可用时加载同源 /__agy/powertools.js，绝�
   assert.ok(patched.includes('showCertGuideModal'));
   assert.ok(patched.includes('证书信任设置'));
   assert.ok(patched.includes('删除旧证书'));
+  // PWA (standalone) 模式不能跳过 TLS 证书探测，否则轮换根 CA 后桌面网页应用不弹下载引导
+  assert.equal(patched.includes('if (standalone()) { return; }'), false);
+  assert.ok(patched.includes('if (isIOS && !isStandalone)'));
 
   // 不同 CA 指纹生成不同的 localStorage 静音 key，保证更换根 CA 后手机端重新提醒
   const patchedA = patchHtml(html, 0, false, { sshWeb: false, caFingerprint: 'AA:BB:CC:DD:EE:FF:00:11' });
