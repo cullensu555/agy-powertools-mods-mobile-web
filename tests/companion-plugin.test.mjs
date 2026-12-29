@@ -29,8 +29,17 @@ test('installPlugin 与 uninstallPlugin：并排安装且不破坏 agy-powertool
     const installed = installPlugin({ home });
     assert.equal(installed.ok, true);
     assert.equal(installed.id, PLUGIN_ID);
+    assert.equal(installed.legacyCaDetected, false);
     assert.equal(existsSync(join(paths.installedDir, 'plugin.json')), true);
     assert.equal(existsSync(join(paths.installedDir, 'sidecars', 'gateway', 'sidecar.json')), true);
+
+    // 若 ~/.agyhub/certs/agy-ca.crt 存在非合规旧 CA（无 Name Constraints），升级安装应标出 legacyCaDetected: true
+    mkdirSync(join(home, '.agyhub', 'certs'), { recursive: true });
+    writeFileSync(join(home, '.agyhub', 'certs', 'agy-ca.crt'), 'not-a-valid-nc-cert');
+    const upgraded = installPlugin({ home });
+    assert.equal(upgraded.ok, true);
+    assert.equal(upgraded.legacyCaDetected, true);
+    rmSync(join(home, '.agyhub', 'certs', 'agy-ca.crt'));
 
     const cfgAfterInstall = JSON.parse(readFileSync(paths.configPath, 'utf8'));
     assert.equal(cfgAfterInstall.plugins['agy-powertools'].enabled, true);
@@ -324,17 +333,35 @@ test('startSidecarWebUi 与 sidebar-entry：鉴权严格、零 innerHTML、标�
   assert.equal(sidebarJs.includes('innerHTML'), false);
 
   let savedSettings = { powertoolsBridgeEnabled: true, sidebarEntryEnabled: true, language: 'auto' };
+  let removedOldCert = false;
+  let dismissedNotice = false;
   const close = await startSidecarWebUi({
     port: 0,
     token: 'secret-token-1234',
-    version: '1.0.0',
+    version: '1.0.5',
     getStatus: async () => ({
       language: 'zh-CN',
       settings: savedSettings,
-      gateway: { ok: true, available: true, web: { running: false }, ssh_web: { running: false } },
+      gateway: {
+        ok: true,
+        available: true,
+        web: { running: false },
+        ssh_web: { running: false },
+        caTrusted: false,
+        caHasNameConstraints: true,
+        caRotation: { oldSha1: 'A'.repeat(40), newSha1: 'B'.repeat(40), reason: 'missing_name_constraints' },
+      },
       hosts: ['devbox'],
       webRuntime: { bridge: { mode: 'standalone', available: false } },
     }),
+    onRemoveOldCert: async () => {
+      removedOldCert = true;
+      return { ok: true, removed: true, reason: 'removed' };
+    },
+    onDismissCertNotice: async () => {
+      dismissedNotice = true;
+      return { ok: true, cleared: true };
+    },
     onUpdateSettings: async patch => {
       savedSettings = { ...savedSettings, ...patch };
       return savedSettings;
@@ -349,8 +376,23 @@ test('startSidecarWebUi 与 sidebar-entry：鉴权严格、零 innerHTML、标�
     });
     assert.equal(auth.status, 200);
     const body = await auth.json();
-    assert.equal(body.version, '1.0.0');
+    assert.equal(body.version, '1.0.5');
     assert.deepEqual(body.hosts, ['devbox']);
+    assert.equal(body.gateway.caRotation.oldSha1, 'A'.repeat(40));
+
+    const remRes = await fetch(`${close.origin}/api/gateway/remove-old-cert`, {
+      method: 'POST',
+      headers: { 'X-Sidecar-Token': 'secret-token-1234' },
+    });
+    assert.equal(remRes.status, 200);
+    assert.equal(removedOldCert, true);
+
+    const disRes = await fetch(`${close.origin}/api/gateway/dismiss-cert-notice`, {
+      method: 'POST',
+      headers: { 'X-Sidecar-Token': 'secret-token-1234' },
+    });
+    assert.equal(disRes.status, 200);
+    assert.equal(dismissedNotice, true);
 
     const upd = await fetch(`${close.origin}/api/settings`, {
       method: 'POST',

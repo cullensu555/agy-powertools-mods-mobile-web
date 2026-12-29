@@ -91,6 +91,8 @@ async function main() {
       return res;
     },
     onTrustCert: () => controller({ method: 'gateway.trustCert' }),
+    onRemoveOldCert: () => controller({ method: 'gateway.removeOldCert' }),
+    onDismissCertNotice: () => controller({ method: 'gateway.dismissCertNotice' }),
     onUpdateSettings: async body => {
       const saved = pluginSettings.set(body || {});
       void webRuntime.tick().catch(() => {});

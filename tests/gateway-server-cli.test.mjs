@@ -289,9 +289,25 @@ test('cli: 临时 HOME 下端到端 start-web -> status(完整字段对齐) -> r
       const status = JSON.parse(statusRes.stdout.trim());
       for (const topKey of [
         'version', 'token', 'both_on', 'lan_ip', 'ca_fingerprint', 'ca_trusted',
+        'ca_has_name_constraints', 'ca_rotation',
         'upstream_ok', 'upstream_port', 'web', 'ssh_web',
       ]) {
         assert.ok(Object.hasOwn(status, topKey), `status 缺少顶层字段: ${topKey}`);
+      }
+      assert.equal(status.ca_has_name_constraints, true);
+      if (status.ca_rotation !== null) {
+        assert.equal(status.ca_rotation.reason, 'missing_name_constraints');
+        const dismissRes = await runCliSubprocess(['dismiss-cert-notice'], home);
+        const dismissed = JSON.parse(dismissRes.stdout.trim());
+        assert.equal(dismissed.ok, true);
+        assert.equal(dismissed.cleared, true);
+        const afterDismiss = JSON.parse((await runCliSubprocess(['status'], home)).stdout.trim());
+        assert.equal(afterDismiss.ca_rotation, null);
+      } else {
+        const dismissRes = await runCliSubprocess(['dismiss-cert-notice'], home);
+        const dismissed = JSON.parse(dismissRes.stdout.trim());
+        assert.equal(dismissed.ok, true);
+        assert.equal(dismissed.cleared, false);
       }
       for (const svcKey of [
         'running', 'starting', 'current', 'owned', 'pid', 'port', 'url', 'enabled', 'last_error', 'preferred_port', 'lan_accessible',

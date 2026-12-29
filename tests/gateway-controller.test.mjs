@@ -88,3 +88,64 @@ test('gateway.trustCert 转发 trust-cert --json 并给足密码确认超时', a
   assert.deepEqual(seen[0].args, ['trust-cert', '--json']);
   assert.ok(seen[0].timeoutMs >= 180000);
 });
+
+test('gateway.status 透传 CA 名称限制与轮换提示（不暴露本机 legacyDir 路径）', async () => {
+  const controller = createGatewayController({
+    run: async () => ({
+      version: '1.0.5',
+      ca_trusted: false,
+      ca_has_name_constraints: true,
+      ca_rotation: {
+        rotatedAt: '2026-12-29T00:00:00.000Z',
+        reason: 'missing_name_constraints',
+        source: 'legacy-agy-certs',
+        oldSha1: 'A'.repeat(40),
+        newSha1: 'B'.repeat(40),
+        legacyDir: '/fixture/legacy/.agy-certs',
+      },
+      web: { running: false },
+      ssh_web: { running: false },
+    }),
+  });
+  const st = await controller({ method: 'gateway.status' });
+  assert.equal(st.caHasNameConstraints, true);
+  assert.equal(st.caRotation.oldSha1, 'A'.repeat(40));
+  assert.equal(st.caRotation.newSha1, 'B'.repeat(40));
+  assert.equal(st.caRotation.hasLegacyDir, true);
+  assert.equal(Object.hasOwn(st.caRotation, 'legacyDir'), false);
+});
+
+test('gateway.reconcile 检测到旧 CA 缺少名称限制时重启本插件自有网关进程', async () => {
+  const calls = [];
+  const controller = createGatewayController({
+    run: async args => {
+      calls.push(args);
+      if (args[0] === 'status') {
+        return {
+          ca_has_name_constraints: false,
+          web: { enabled: true, running: true, current: false, owned: true },
+          ssh_web: { enabled: false, running: false },
+        };
+      }
+      return { ok: true };
+    },
+  });
+  const res = await controller({ method: 'gateway.reconcile' });
+  assert.equal(res.ok, true);
+  assert.deepEqual(calls, [['status'], ['status'], ['stop-web'], ['start-web']]);
+});
+
+test('gateway.removeOldCert 与 gateway.dismissCertNotice 转发固定安全命令', async () => {
+  const calls = [];
+  const controller = createGatewayController({
+    run: async (args, timeoutMs) => {
+      calls.push({ args, timeoutMs });
+      return { ok: true };
+    },
+  });
+  await controller({ method: 'gateway.removeOldCert' });
+  await controller({ method: 'gateway.dismissCertNotice' });
+  assert.deepEqual(calls[0].args, ['untrust-cert', '--old', '--json']);
+  assert.ok(calls[0].timeoutMs >= 180000);
+  assert.deepEqual(calls[1].args, ['dismiss-cert-notice']);
+});

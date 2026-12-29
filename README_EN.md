@@ -93,7 +93,7 @@ This is a **standalone Antigravity 2.0 plugin** that does not require Powertools
 - **Powertools UI &amp; Preference Sync**: When official Agy Powertools is installed, read-only inherits your desktop language, compact layout, and thinking-block preferences, and brings Powertools' context rings, usage heatmap, subagent telemetry, and transcript search straight to your phone (mobile-side tweaks stay isolated in this plugin's own `plugin_data`).
 - **Generic UI Sidecar Proxy &amp; Badge Protocol (v1.0.3+)**: Exposes running local UI sidecars over same-origin authenticated HTTPS at `/__agy/sidecars/<id>/` without leaking loopback ports or internal secrets, intercepts `sidecar://` links with responsive full-screen mobile sheets, back-gesture dismissal, and `agy:open-conversation` routing; UI sidecars declaring `show_in_toolbar: true` in `sidecar.json` appear automatically in the sidebar and can optionally serve `GET /api/badge` for live counter badges and status dots.
 - **Token Auth &amp; Instant Rotation**: Visiting with `?t=<token>` sets an `HttpOnly; Secure; SameSite=Lax` `agygate` cookie, verified using constant-time comparison; rotating the token invalidates all existing links and sessions immediately.
-- **Scoped Local Root CA**: Newly generated local root CAs expire after **1 year** and enforce `critical` X.509 **Name Constraints** (`pathlen:0`) restricted strictly to `localhost`, `.local`, loopback, and private LAN subnets—preventing impersonation of public websites. Supports one-click macOS trust setup plus `/__agy/ca.crt` download for iOS/Android.
+- **Scoped Local Root CA &amp; Legacy CA Rotation**: Newly generated local root CAs expire after **1 year** and enforce `critical` X.509 **Name Constraints** (`pathlen:0`) restricted strictly to `localhost`, `.local`, loopback, and private LAN subnets—preventing impersonation of public websites. Before reusing an existing CA (or legacy `.agy-certs`), the plugin checks for valid Name Constraints; legacy unrestricted CAs are automatically regenerated and the panel/CLI prompts you to remove the old CA and trust the new one on desktop &amp; mobile. Supports one-click macOS trust setup plus `/__agy/ca.crt` download for iOS/Android.
 
 ---
 
@@ -120,6 +120,11 @@ Restart Antigravity. **Gateway access is disabled by default after installation*
    - **iPhone / iPad (Safari)**: Download `/__agy/ca.crt` → install the profile in *Settings → General → VPN & Device Management* → enable full trust in *Settings → General → About → Certificate Trust Settings*.
    - **Android**: Download `/__agy/ca.crt` and install it as a CA certificate under *Settings → Security → Encryption & credentials → Install a certificate → CA certificate*.
    - **Install as PWA**: Once trusted, choose *Add to Home Screen* in your mobile browser.
+
+### Upgrading from Older Versions (Root CA Rotation)
+
+- If you previously used an older version (`v1.0.3` or earlier, or a legacy `.agy-certs` 10-year CA without Name Constraints), the plugin verifies Name Constraints before reusing any CA. Legacy unrestricted CAs are automatically replaced with a new 1-year scoped root CA and server certificate.
+- Follow the panel/CLI notice with the old &amp; new **SHA-1 fingerprints** to **remove the old `Antigravity Local CA`** on both desktop (via the panel's *Remove old local CA* button or Keychain Access / `certmgr.msc`) and phone (iOS profiles / Android Trusted credentials), then install and trust the new CA.
 
 ### Uninstall
 

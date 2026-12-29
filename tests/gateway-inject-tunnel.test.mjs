@@ -66,6 +66,13 @@ test('inject: HTML 注入仅在可用时加载同源 /__agy/powertools.js，绝�
   assert.ok(patched.includes('href="/__agy/ca.crt"'));
   assert.ok(patched.includes('showCertGuideModal'));
   assert.ok(patched.includes('证书信任设置'));
+  assert.ok(patched.includes('删除旧证书'));
+
+  // 不同 CA 指纹生成不同的 localStorage 静音 key，保证更换根 CA 后手机端重新提醒
+  const patchedA = patchHtml(html, 0, false, { sshWeb: false, caFingerprint: 'AA:BB:CC:DD:EE:FF:00:11' });
+  const patchedB = patchHtml(html, 0, false, { sshWeb: false, caFingerprint: '11:22:33:44:55:66:77:88' });
+  assert.ok(patchedA.includes("var caTag = 'AABBCCDDEEFF';"));
+  assert.ok(patchedB.includes("var caTag = '112233445566';"));
 
   for (const legacy of ['agy-usage-indicator', 'agy-pricing', '__AGY_USAGE__', '__AGY_ZH_INSTALL__']) {
     assert.equal(patched.includes(legacy), false);

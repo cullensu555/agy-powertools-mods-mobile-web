@@ -2,28 +2,40 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { X509Certificate } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import { join } from 'node:path';
 import {
   CA_CERT,
   CA_KEY,
+  CA_ROTATION_FILE,
   CA_VALIDITY_DAYS,
   SRV_CERT,
   SRV_KEY,
   caFingerprint,
+  caHasNameConstraints,
   caSha1Fingerprint,
+  clearCaRotation,
   createDynamicTlsContext,
   ensureCerts,
   existingCaFingerprint,
+  existingCaHasNameConstraints,
   filterAllowedLanIps,
   generateCa,
   ifaceRank,
   isAllowedLanIp,
   localIps,
+  readCaRotation,
   sanCoversIps,
 } from '../lib/gateway-cert.mjs';
-import { installTrust, isTrusted, manualCertRemovalGuide, removeTrust } from '../lib/gateway-trust.mjs';
+import {
+  certRotationGuide,
+  installTrust,
+  isTrusted,
+  manualCertRemovalGuide,
+  removeTrust,
+  removeTrustBySha1,
+} from '../lib/gateway-trust.mjs';
 
 async function withTempDir(fn) {
   const dir = mkdtempSync(join(os.tmpdir(), 'agy-cert-'));
@@ -291,5 +303,225 @@ test('trust: removeTrust 未安装时静默跳过，已安装时按精确 SHA-1 
     assert.match(guide, /Android/);
     assert.match(guide, /macOS/);
     assert.match(guide, /Windows/);
+  });
+});
+
+function generateCustomCa(dir, extLines, days = 3650) {
+  const openssl = process.platform === 'darwin' && existsSync('/usr/bin/openssl') ? '/usr/bin/openssl' : 'openssl';
+  const cnf = join(dir, `custom-ca-${Math.random().toString(16).slice(2)}.cnf`);
+  const key = join(dir, `custom-ca-${Math.random().toString(16).slice(2)}.key`);
+  const crt = join(dir, `custom-ca-${Math.random().toString(16).slice(2)}.crt`);
+  writeFileSync(
+    cnf,
+    [
+      '[req]',
+      'distinguished_name = dn',
+      'x509_extensions = v3_ca',
+      'prompt = no',
+      '',
+      '[dn]',
+      'CN = Antigravity Local CA',
+      'O = Antigravity Hub',
+      '',
+      '[v3_ca]',
+      'basicConstraints = critical, CA:TRUE',
+      'keyUsage = critical, keyCertSign, cRLSign, digitalSignature',
+      ...extLines,
+      '',
+    ].join('\n'),
+  );
+  execFileSync(
+    openssl,
+    [
+      'req', '-x509', '-newkey', 'ec',
+      '-pkeyopt', 'ec_paramgen_curve:prime256v1',
+      '-pkeyopt', 'ec_param_enc:named_curve',
+      '-nodes', '-sha256', '-days', String(days),
+      '-config', cnf, '-keyout', key, '-out', crt,
+    ],
+    { stdio: 'ignore' },
+  );
+  return {
+    certPem: readFileSync(crt, 'utf8'),
+    keyPem: readFileSync(key, 'utf8'),
+  };
+}
+
+test('cert: caHasNameConstraints 严格校验 critical + permittedSubtrees 且拒绝公网与无约束旧 CA', async () => {
+  await withTempDir(async dir => {
+    const valid = await generateCa();
+    assert.equal(caHasNameConstraints(valid.certPem), true);
+
+    const noNc = generateCustomCa(dir, []);
+    assert.equal(caHasNameConstraints(noNc.certPem), false);
+
+    const nonCriticalNc = generateCustomCa(dir, [
+      'nameConstraints = permitted;DNS:localhost, permitted;IP:127.0.0.0/255.0.0.0',
+    ]);
+    assert.equal(caHasNameConstraints(nonCriticalNc.certPem), false);
+
+    const excludedOnlyNc = generateCustomCa(dir, [
+      'nameConstraints = critical, excluded;DNS:example.org',
+    ]);
+    assert.equal(caHasNameConstraints(excludedOnlyNc.certPem), false);
+
+    const publicDnsNc = generateCustomCa(dir, [
+      'nameConstraints = critical, permitted;DNS:localhost, permitted;DNS:example.org',
+    ]);
+    assert.equal(caHasNameConstraints(publicDnsNc.certPem), false);
+
+    const publicIpNc = generateCustomCa(dir, [
+      'nameConstraints = critical, permitted;IP:0.0.0.0/0.0.0.0',
+    ]);
+    assert.equal(caHasNameConstraints(publicIpNc.certPem), false);
+  });
+});
+
+test('cert: 复用已有 10 年期无 Name Constraints 旧 CA 时自动重新生成并记录轮换提示（绝不含私钥）', async () => {
+  await withTempDir(async dir => {
+    const legacyCa = generateCustomCa(dir, [], 3650);
+    const oldFp = caFingerprint(legacyCa.certPem);
+    const oldSha1 = caSha1Fingerprint(legacyCa.certPem);
+    writeFileSync(join(dir, CA_CERT), legacyCa.certPem);
+    writeFileSync(join(dir, CA_KEY), legacyCa.keyPem);
+
+    assert.equal(existingCaHasNameConstraints(dir), false);
+
+    const bundle = await ensureCerts(dir, {
+      ips: ['127.0.0.1', '100.64.0.15'],
+      disableLegacyLookup: true,
+    });
+    assert.equal(bundle.caRotated, true);
+    assert.notEqual(bundle.caFingerprint, oldFp);
+    assert.equal(caHasNameConstraints(bundle.caPem), true);
+    assert.equal(existingCaHasNameConstraints(dir), true);
+    assert.equal(bundle.caRotation.reason, 'missing_name_constraints');
+    assert.equal(bundle.caRotation.source, 'existing');
+    assert.equal(bundle.caRotation.oldSha1, oldSha1);
+    assert.equal(bundle.caRotation.newSha1, caSha1Fingerprint(bundle.caPem));
+
+    // 服务器证书必须由新 CA 签发
+    const newCaX509 = new X509Certificate(bundle.caPem);
+    const srvX509 = new X509Certificate(bundle.certPem);
+    assert.equal(srvX509.verify(newCaX509.publicKey), true);
+
+    // 轮换文件仅存公开指纹，权限 0600，绝不保存私钥
+    const rotPath = join(dir, CA_ROTATION_FILE);
+    assert.equal(existsSync(rotPath), true);
+    const rotRaw = readFileSync(rotPath, 'utf8');
+    assert.equal(rotRaw.includes('PRIVATE KEY'), false);
+    if (process.platform !== 'win32') {
+      assert.equal(statSync(rotPath).mode & 0o777, 0o600);
+    }
+    const readBack = readCaRotation(dir);
+    assert.equal(readBack.oldSha1, oldSha1);
+    assert.equal(readBack.newFingerprint256, bundle.caFingerprint);
+
+    // 再次 ensureCerts 应复用新 CA，不再轮换
+    const b2 = await ensureCerts(dir, {
+      ips: ['127.0.0.1', '100.64.0.15'],
+      disableLegacyLookup: true,
+    });
+    assert.equal(b2.caRotated, false);
+    assert.equal(b2.caFingerprint, bundle.caFingerprint);
+
+    // 清除提醒后不再返回
+    assert.deepEqual(clearCaRotation(dir), { ok: true, cleared: true });
+    assert.equal(readCaRotation(dir), null);
+  });
+});
+
+test('cert: 旧版 .agy-certs 中的无 Name Constraints 根 CA 不会被复制，改为重新生成并提示清理', async () => {
+  await withTempDir(async root => {
+    const legacyDir = join(root, 'legacy');
+    const targetDir = join(root, 'certs');
+    mkdirSync(legacyDir, { recursive: true });
+    const legacyCa = generateCustomCa(legacyDir, [], 3650);
+    const oldFp = caFingerprint(legacyCa.certPem);
+    const oldSha1 = caSha1Fingerprint(legacyCa.certPem);
+    writeFileSync(join(legacyDir, CA_CERT), legacyCa.certPem);
+    writeFileSync(join(legacyDir, CA_KEY), legacyCa.keyPem);
+
+    const bundle = await ensureCerts(targetDir, {
+      ips: ['127.0.0.1', '100.64.0.33'],
+      legacyCertsDir: legacyDir,
+    });
+    assert.equal(bundle.caRotated, true);
+    assert.notEqual(bundle.caFingerprint, oldFp);
+    assert.equal(caHasNameConstraints(bundle.caPem), true);
+    assert.equal(bundle.caRotation.source, 'legacy-agy-certs');
+    assert.equal(bundle.caRotation.oldSha1, oldSha1);
+    assert.equal(bundle.caRotation.legacyDir, legacyDir);
+
+    const guide = certRotationGuide(bundle.caRotation).join('\n');
+    assert.match(guide, new RegExp(oldSha1));
+    assert.match(guide, /\.agy-certs/);
+    assert.match(guide, /iPhone \/ iPad/);
+    assert.match(guide, /Android/);
+  });
+});
+
+test('trust: Windows 按精确 SHA-1 校验信任，且 removeTrustBySha1 仅移除指定旧 CA', async () => {
+  await withTempDir(async dir => {
+    const newCa = await generateCa();
+    const oldCa = generateCustomCa(dir, [], 3650);
+    const newSha1 = caSha1Fingerprint(newCa.certPem);
+    const oldSha1 = caSha1Fingerprint(oldCa.certPem);
+    writeFileSync(join(dir, CA_CERT), newCa.certPem);
+    writeFileSync(join(dir, SRV_CERT), 'srv');
+
+    // Windows isTrusted 必须传入当前新 CA 的 SHA-1，而不是通用名 "Antigravity Local CA"
+    const winArgs = [];
+    const trusted = await isTrusted(dir, {
+      platform: 'win32',
+      outputTimeout: async (_cmd, args) => {
+        winArgs.push(args);
+        return { ok: args.includes(newSha1), status: 0, stdoutText: '', stderrText: '' };
+      },
+    });
+    assert.equal(trusted, true);
+    assert.deepEqual(winArgs[0], ['-user', '-verifystore', 'Root', newSha1]);
+
+    // removeTrustBySha1 拒绝非法指纹
+    const bad = await removeTrustBySha1('not-a-sha1', { platform: 'darwin', log: () => {} });
+    assert.equal(bad.ok, false);
+    assert.equal(bad.reason, 'invalid-sha1');
+
+    // macOS 按精确 oldSha1 导出 PEM 后先 remove-trusted-cert 再 delete-certificate -Z <oldSha1>
+    let deletedOld = false;
+    const macCalls = [];
+    const rem = await removeTrustBySha1(oldSha1, {
+      platform: 'darwin',
+      log: () => {},
+      outputTimeout: async (_cmd, args) => {
+        macCalls.push(args);
+        if (args[0] === 'find-certificate') {
+          const isLogin = args[args.length - 1].includes('login.keychain-db');
+          if (!isLogin || deletedOld) return { ok: false, status: 44, stdoutText: '', stderrText: '' };
+          return {
+            ok: true,
+            status: 0,
+            stdoutText: args.includes('-p') ? `${newCa.certPem}\n${oldCa.certPem}\n` : `SHA-1 hash: ${oldSha1}\n`,
+            stderrText: '',
+          };
+        }
+        if (args[0] === 'remove-trusted-cert') {
+          const pemText = readFileSync(args[args.length - 1], 'utf8');
+          assert.equal(caSha1Fingerprint(pemText), oldSha1);
+          return { ok: true, status: 0, stdoutText: '', stderrText: '' };
+        }
+        if (args[0] === 'delete-certificate') {
+          assert.equal(args[1], '-Z');
+          assert.equal(args[2], oldSha1);
+          deletedOld = true;
+          return { ok: true, status: 0, stdoutText: '', stderrText: '' };
+        }
+        return { ok: false, status: 1, stdoutText: '', stderrText: '' };
+      },
+    });
+    assert.equal(rem.ok, true);
+    assert.equal(rem.removed, true);
+    assert.ok(macCalls.some(a => a[0] === 'remove-trusted-cert'));
+    assert.ok(macCalls.some(a => a[0] === 'delete-certificate' && a[2] === oldSha1));
   });
 });
