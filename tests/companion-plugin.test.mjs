@@ -46,9 +46,25 @@ test('installPlugin 与 uninstallPlugin：并排安装且不破坏 agy-powertool
     assert.equal(cfgAfterInstall.plugins[PLUGIN_ID].enabled, true);
 
     const removeCalls = [];
+    // 模拟卸载前 ~/.agyhub/config.json 处于开启状态，验证卸载顺序严格为：先删插件注册+关开关，再停网关
+    mkdirSync(join(home, '.agyhub'), { recursive: true });
+    writeFileSync(
+      join(home, '.agyhub', 'config.json'),
+      JSON.stringify({ token: '0123456789abcdef', web_enabled: true, ssh_web_enabled: true, schema: 2 }),
+    );
+    const stopOrderSnapshots = [];
     const removed = await uninstallPlugin({
       home,
       purgeData: true,
+      stopGatewayFn: async () => {
+        const cfgDuringStop = JSON.parse(readFileSync(paths.configPath, 'utf8'));
+        const gwDuringStop = JSON.parse(readFileSync(join(home, '.agyhub', 'config.json'), 'utf8'));
+        stopOrderSnapshots.push({
+          pluginStillRegistered: Object.hasOwn(cfgDuringStop.plugins || {}, PLUGIN_ID),
+          webEnabledDuringStop: gwDuringStop.web_enabled,
+          sshWebEnabledDuringStop: gwDuringStop.ssh_web_enabled,
+        });
+      },
       removeTrustFn: async dir => {
         removeCalls.push(dir);
         return { ok: true, removed: true, needsManual: false, reason: 'removed', sha1: '', guide: [] };
@@ -57,6 +73,11 @@ test('installPlugin 与 uninstallPlugin：并排安装且不破坏 agy-powertool
     assert.equal(removed.ok, true);
     assert.equal(removed.certCleanup.removed, true);
     assert.equal(removeCalls.length, 1);
+    assert.deepEqual(stopOrderSnapshots, [{
+      pluginStillRegistered: false,
+      webEnabledDuringStop: false,
+      sshWebEnabledDuringStop: false,
+    }]);
     assert.equal(existsSync(paths.installedDir), false);
     // 官方 agy-powertools 目录与注册项完好无损
     assert.equal(existsSync(join(paths.powertoolsDir, 'plugin.json')), true);
@@ -403,5 +424,103 @@ test('startSidecarWebUi 与 sidebar-entry：鉴权严格、零 innerHTML、标�
     assert.equal(savedSettings.powertoolsBridgeEnabled, false);
   } finally {
     await close();
+  }
+});
+
+test('gateway-web-runtime：Powertools 热更新时防抖触发优雅重启，避免同进程旧 ESM 子模块缓存污染', async () => {
+  const home = makeTempHome();
+  try {
+    const paths = pluginPaths(home);
+    mkdirSync(join(home, '.agyhub'), { recursive: true });
+    writeFileSync(join(home, '.agyhub', 'config.json'), JSON.stringify({ token: '0123456789abcdef' }));
+
+    let discovered = { installed: true, version: '2.21.0-beta.33', cacheBust: '2.21.0-beta.33-100-100' };
+    let loadCalls = 0;
+    const upgradeEvents = [];
+    const makeFakeBridge = (version, cacheBust) => ({
+      available: true,
+      mode: 'bridged',
+      version,
+      cacheBust,
+      nativeBundleHash: () => 'h1',
+      declaredNativeNames: () => ['A'],
+      nativeSource: () => '/* ok */',
+      pricedSession: s => s,
+      parseSessionData: () => ({ conversationId: 'c1', turns: [], requests: [] }),
+      usageDashboard: () => ({ requests: [], errors: [], totalRequests: 0, totalErrors: 0, days: [] }),
+      createPricingStore: () => ({ get: () => ({ rates: [] }) }),
+      createExchangeRateStore: () => ({ getRates: () => ({ CNY: 7.2 }) }),
+      estimateCost: () => 0,
+    });
+
+    const runtime = createGatewayWebRuntime({
+      home,
+      settings: createWebSettingsStore({ home }),
+      controller: async () => ({ available: true, legacyActive: false, web: { running: true, port: 18898 }, ssh_web: { running: false } }),
+      fetchBundle: async () => 'var A=1;',
+      discoverBridge: () => discovered,
+      loadBridge: async () => {
+        loadCalls++;
+        return makeFakeBridge(discovered.version, discovered.cacheBust);
+      },
+      onBridgeUpgradeNeeded: info => { upgradeEvents.push(info); },
+      upgradeDebounceMs: 40,
+      createInternalHost: () => ({ start: async () => {}, stop: async () => {} }),
+    });
+    runtime.enable();
+
+    // 1. 首次加载成功并生成 powertools-web.js；指纹不变时直接复用内存 bridge，不重复 import
+    await runtime.tick();
+    await runtime.tick();
+    assert.equal(loadCalls, 1);
+    const webJsPath = join(paths.webAssetDir, 'powertools-web.js');
+    assert.equal(existsSync(webJsPath), true);
+
+    // 2. 原子替换瞬间短暂不可见 1 次：保留已有 powertools-web.js 不误删
+    discovered = { installed: false, reason: 'not-installed' };
+    await runtime.tick();
+    assert.equal(existsSync(webJsPath), true);
+    assert.equal(upgradeEvents.length, 0);
+
+    // 3. Powertools 更新完成出现新指纹：绝不在旧进程再次调用 loadBridge()，且保留旧脚本等待防抖稳定
+    discovered = { installed: true, version: '2.21.0-beta.34', cacheBust: '2.21.0-beta.34-200-200' };
+    await runtime.tick();
+    assert.equal(loadCalls, 1);
+    assert.equal(existsSync(webJsPath), true);
+    assert.equal(upgradeEvents.length, 0);
+
+    // 4. 等待防抖窗口到期后，自动复检并触发优雅重启回调（且仅触发一次）
+    await new Promise(resolve => setTimeout(resolve, 90));
+    await runtime.tick();
+    assert.equal(loadCalls, 1);
+    assert.equal(upgradeEvents.length, 1);
+    assert.equal(upgradeEvents[0].version, '2.21.0-beta.34');
+    assert.equal(upgradeEvents[0].from, '2.21.0-beta.33-100-100');
+    assert.equal(upgradeEvents[0].to, '2.21.0-beta.34-200-200');
+    assert.equal(existsSync(webJsPath), true);
+
+    await runtime.stop();
+
+    // 5. 首次启动即不兼容（从未成功加载过）：降级为 degraded，绝不触发自重启死循环
+    const degradedUpgrades = [];
+    const runtimeDeg = createGatewayWebRuntime({
+      home,
+      settings: createWebSettingsStore({ home }),
+      controller: async () => ({ available: true, legacyActive: false, web: { running: false }, ssh_web: { running: false } }),
+      discoverBridge: () => ({ installed: true, version: '9.9.9', cacheBust: '9.9.9-1-1' }),
+      loadBridge: async () => ({ available: false, mode: 'degraded', version: '9.9.9', reason: 'incompatible' }),
+      onBridgeUpgradeNeeded: info => { degradedUpgrades.push(info); },
+      upgradeDebounceMs: 10,
+      createInternalHost: () => ({ start: async () => {}, stop: async () => {} }),
+    });
+    runtimeDeg.enable();
+    await runtimeDeg.tick();
+    await new Promise(resolve => setTimeout(resolve, 30));
+    await runtimeDeg.tick();
+    assert.equal(runtimeDeg.status().bridge.mode, 'degraded');
+    assert.equal(degradedUpgrades.length, 0);
+    await runtimeDeg.stop();
+  } finally {
+    rmSync(home, { recursive: true, force: true });
   }
 });

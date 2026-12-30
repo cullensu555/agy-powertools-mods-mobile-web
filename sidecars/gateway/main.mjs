@@ -25,6 +25,7 @@ async function main() {
     isManaged: () => Date.now() >= supervisorMutedUntil,
   });
 
+  let requestShutdown = () => { process.exit(0); };
   const webRuntime = createGatewayWebRuntime({
     home: paths.home,
     dataDir: paths.dataDir,
@@ -34,6 +35,15 @@ async function main() {
     settings: webSettings,
     pluginSettings,
     controller,
+    onBridgeUpgradeNeeded: info => {
+      // 官方 Powertools 热更新后，旧进程 ESM 模块缓存里仍驻留旧版内部子模块；
+      // 主动优雅退出由 Antigravity（restart_policy: always）拉起干净新进程，彻底避免 SyntaxError 永久降级。
+      // 此场景仅重载 Sidecar，不中断手机端正在使用的网关连接。
+      console.error(
+        `[mobile-web-sidecar] Powertools updated to ${info?.version || 'new version'}, restarting sidecar for clean ESM reload`,
+      );
+      requestShutdown({ stopGateways: false });
+    },
   });
   webRuntime.enable();
 
@@ -136,7 +146,7 @@ async function main() {
   const hostsTimer = setInterval(() => { void refreshHosts(); }, 60000);
 
   let shuttingDown = false;
-  const shutdown = async () => {
+  const shutdown = async ({ stopGateways = true } = {}) => {
     if (shuttingDown) return;
     shuttingDown = true;
     clearInterval(gatewayTimer);
@@ -144,15 +154,29 @@ async function main() {
     clearInterval(sidebarTimer);
     clearInterval(hostsTimer);
     supervisor.stop();
-    await Promise.allSettled([
+    const tasks = [
       webRuntime.stop(),
       closeWebUi(),
-    ]);
+    ];
+    if (stopGateways) {
+      // 插件被停用或 Antigravity 退出时同步关闭由本插件拉起的局域网网关端口（限时保护避免阻塞退出）
+      tasks.push(
+        Promise.race([
+          controller({ method: 'gateway.stopOwned' }).catch(() => {}),
+          new Promise(resolve => {
+            const t = setTimeout(resolve, 6000);
+            t.unref?.();
+          }),
+        ]),
+      );
+    }
+    await Promise.allSettled(tasks);
     process.exit(0);
   };
+  requestShutdown = opts => { void shutdown(opts); };
 
-  process.on('SIGTERM', () => { void shutdown(); });
-  process.on('SIGINT', () => { void shutdown(); });
+  process.on('SIGTERM', () => { void shutdown({ stopGateways: true }); });
+  process.on('SIGINT', () => { void shutdown({ stopGateways: true }); });
 }
 
 void main().catch(err => {

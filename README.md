@@ -132,8 +132,8 @@ node scripts/install.mjs
 node scripts/uninstall.mjs
 ```
 
-- 自动安全停止仅由本插件登记的网关进程，从 `~/.gemini/config/config.json` 移除注册并删除 `~/.gemini/config/plugins/agy-powertools-mods-mobile-web/`，**不会影响 `agy-powertools` 或其他插件**。
-- **自动清理本机系统根证书**：卸载时默认尝试从本机系统信任库（macOS 钥匙串 / Windows 用户根存储）移除 `Antigravity Local CA` 根证书（如仅临时重装想保留证书，可加 `--keep-cert`；也可单独运行 `node lib/gateway-cli.mjs untrust-cert`）。
+- **先禁拉起再安全停网关**：卸载时先移除 `~/.gemini/config/config.json` 中的插件注册并将 `~/.agyhub/config.json` 的监听开关置为关闭（防止运行中的守护再次拉起），再停止仅由本插件登记的后台网关进程并删除 `~/.gemini/config/plugins/agy-powertools-mods-mobile-web/`，**不会影响 `agy-powertools` 或其他插件**。
+- **自动清理本机系统根证书（含历史轮换旧证书）**：卸载时默认尝试从本机系统信任库（macOS 钥匙串 / Windows 用户根存储）移除当前 `Antigravity Local CA` 以及 `ca-rotation.json` 记录的轮换旧根证书（如仅临时重装想保留证书，可加 `--keep-cert`；也可单独运行 `node lib/gateway-cli.mjs untrust-cert`）。
 - **如何手动移除电脑与手机上的根证书**（卸载脚本无法远程删除手机上的证书，请一并清理）：
   - **macOS**：打开「钥匙串访问」→ 在「登录」和「系统」钥匙串中搜索 `Antigravity Local CA` → 右键删除。
   - **Windows**：运行 `certmgr.msc` →「受信任的根证书颁发机构 → 证书」→ 删除 `Antigravity Local CA`。
@@ -167,8 +167,9 @@ npm test
    - 手机端思考过程翻译仅走免费通道，不接触用户付费模型凭据；网页端所有 RPC 均经过严格白名单校验，不暴露 CDP、任意文件读写或命令执行接口，并默认锁定 `messageEdit: false` 避免无文件快照误回退。
    - Sidecar UI 仅监听 `127.0.0.1` 并强制 `X-Sidecar-Token` 常量时间校验；所有前端 DOM 均采用纯安全 DOM API 构建（零 `innerHTML` / `eval`）。
 4. **网络与认证范围**：
-   - 安装后默认关闭（`web_enabled: false`），仅在用户于面板手动开启后监听局域网 HTTPS/HTTP2 端口；所有请求强制固定耗时口令比对或 `HttpOnly; Secure; SameSite=Lax` Cookie 鉴权。
-   - **高权限提示**：拿到访问链接（含 `?t=<口令>`）或二维码的人可以操作你的 Antigravity，包括让智能体执行命令。请妥善保管链接，必要时随时轮换口令。
+   - 安装后默认关闭（`web_enabled: false`），仅在用户于面板手动开启后监听局域网 HTTPS/HTTP2 端口；停用插件或关闭 Antigravity 时同步停止由本插件拉起的网关进程（也可随时手动执行 `node lib/gateway-cli.mjs stop` 立即停止）。
+   - 所有请求强制固定耗时口令比对或 `HttpOnly; Secure; SameSite=Lax` Cookie 鉴权；转发到本机或 SSH 远端上游前自动剥离网关自身 `agygate` Cookie、URL `?t=` 及 `Referer` 中的 `?t=` 参数，避免口令泄漏给上游；WebSocket 握手先严格校验 `Origin` 与当前 HTTPS 网关同源再改写转发。
+   - **高权限提示**：拿到访问链接（含 `?t=<口令>`）或二维码的人可以操作这台电脑上的 Antigravity，包括让智能体执行命令。请妥善保管链接，如怀疑泄露立即点击「重新生成」口令——所有旧链接、旧登录及**已建立的旧 HTTP/2 与 WebSocket 长连接都会立即断开**。
    - 本地根证书有效期为 1 年并启用 `critical` Name Constraints（`pathlen:0`），仅允许签发 `localhost`、`.local` 及私网/回环局域网地址，限制私钥泄露风险。
    - 零遥测，无任何静默远程代码拉取或自动执行。
 

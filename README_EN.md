@@ -132,8 +132,8 @@ Restart Antigravity. **Gateway access is disabled by default after installation*
 node scripts/uninstall.mjs
 ```
 
-- Cleanly stops gateway processes registered by this plugin, unregisters it from `~/.gemini/config/config.json`, and removes `~/.gemini/config/plugins/agy-powertools-mods-mobile-web/`. Never touches `agy-powertools` or other plugins.
-- **Automatic Local Root CA Cleanup**: By default, uninstall attempts to remove `Antigravity Local CA` from the local OS trust store (macOS Keychain / Windows CurrentUser Root store). Pass `--keep-cert` to keep it when reinstalling, or run `node lib/gateway-cli.mjs untrust-cert` standalone.
+- **Disables Auto-Restart Before Stopping Gateway**: Uninstall first removes this plugin from `~/.gemini/config/config.json` and disables `web_enabled` / `ssh_web_enabled` in `~/.agyhub/config.json` (preventing any running supervisor from respawning the gateway), then stops gateway processes registered by this plugin and removes `~/.gemini/config/plugins/agy-powertools-mods-mobile-web/`. Never touches `agy-powertools` or other plugins.
+- **Automatic Local Root CA Cleanup (Including Rotated Legacy CA)**: By default, uninstall attempts to remove both the current `Antigravity Local CA` and any legacy CA recorded in `ca-rotation.json` from the local OS trust store (macOS Keychain / Windows CurrentUser Root store). Pass `--keep-cert` to keep it when reinstalling, or run `node lib/gateway-cli.mjs untrust-cert` standalone.
 - **Manual Root CA Removal (Desktop &amp; Mobile)** *(uninstalling on desktop cannot remotely remove profiles installed on phones)*:
   - **macOS**: Open *Keychain Access* → search for `Antigravity Local CA` under *login* and *System* keychains → right-click and delete.
   - **Windows**: Run `certmgr.msc` → *Trusted Root Certification Authorities → Certificates* → delete `Antigravity Local CA`.
@@ -164,8 +164,9 @@ Runs 120+ unit and integration tests covering HTTP/2 multiplexing, UDS RPC isola
    - Mobile thinking translation uses only the free engine; all mobile RPC endpoints are strictly allowlisted and read-only (except isolated display preferences), never exposing CDP, arbitrary file I/O, or shell execution, and `messageEdit` is locked to `false` on mobile web.
    - Sidecar UI binds strictly to `127.0.0.1` with constant-time `X-Sidecar-Token` checks and builds all UI exclusively via safe DOM APIs (zero `innerHTML` / `eval`).
 4. **Network &amp; Auth Scope**:
-   - Disabled by default after install (`web_enabled: false`); binds LAN HTTPS/HTTP2 ports only when explicitly enabled by the user, with constant-time token verification and `HttpOnly; Secure; SameSite=Lax` cookies.
-   - **Access Link Risk**: Anyone holding the `?t=<token>` access link or QR code can operate your Antigravity session, including having the agent execute commands. Keep the link private and rotate the token immediately if exposed.
+   - Disabled by default after install (`web_enabled: false`); binds LAN HTTPS/HTTP2 ports only when explicitly enabled by the user, and automatically stops plugin-owned gateway processes when the plugin is disabled or Antigravity exits (you can also run `node lib/gateway-cli.mjs stop` anytime).
+   - Enforces constant-time token verification and `HttpOnly; Secure; SameSite=Lax` cookies; strips the gateway's own `agygate` cookie, `?t=` query parameter, and `Referer` `?t=` before forwarding to local or SSH upstreams; strictly validates same-origin HTTPS `Origin` on WebSocket handshakes before rewriting and forwarding.
+   - **Access Link Risk**: Anyone holding the `?t=<token>` access link or QR code can operate Antigravity on this machine, including having the agent execute commands. Keep the link private; rotating the token immediately invalidates old links/cookies **and forcefully disconnects all active HTTP/2 and WebSocket sessions**.
    - Local root CAs are issued with a 1-year validity and `critical` Name Constraints (`pathlen:0`) restricted to `localhost`, `.local`, loopback, and private LAN subnets.
    - Zero telemetry, zero silent remote code fetching or execution.
 

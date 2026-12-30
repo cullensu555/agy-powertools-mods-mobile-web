@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import http2 from 'node:http2';
+import tls from 'node:tls';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { execFile } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -10,7 +11,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ensureCerts } from '../lib/gateway-cert.mjs';
 import { GatewayConfig } from '../lib/gateway-config.mjs';
-import { TokenSource, safeTokenEqual, startGatewayServer, tokenOk } from '../lib/gateway-server.mjs';
+import { TokenSource, safeTokenEqual, startGatewayServer, tokenOk, wsOriginOk } from '../lib/gateway-server.mjs';
 import { collectSshHosts, parseSubcommand, runCli } from '../lib/gateway-cli.mjs';
 import { createGatewayController } from '../lib/gateway-controller.mjs';
 
@@ -495,6 +496,187 @@ test('server: /main.js 单飞缓存、上游 gzip 解压打补丁、浏览器 gz
       assert.equal(pt304.status, 304);
     } finally {
       client.close();
+      await gw.close();
+      await new Promise(resolve => upstreamServer.close(resolve));
+    }
+  });
+});
+
+test('server: wsOriginOk 同源校验、上游转发剥离口令与 Cookie，且换口令后立即断开旧 WebSocket 与 H2 连接', async () => {
+  assert.equal(wsOriginOk({ origin: 'https://localhost:8898' }, 'localhost:8898'), true);
+  assert.equal(wsOriginOk({ origin: 'https://127.0.0.1:8898' }, '127.0.0.1:8898'), true);
+  assert.equal(wsOriginOk({ origin: 'http://localhost:8898' }, 'localhost:8898'), false);
+  assert.equal(wsOriginOk({ origin: 'https://evil.example' }, 'localhost:8898'), false);
+  assert.equal(wsOriginOk({ origin: 'https://localhost:9999' }, 'localhost:8898'), false);
+  assert.equal(wsOriginOk({}, 'localhost:8898'), false);
+
+  await withTempDir('agy-ws-sec-', async root => {
+    const certDir = join(root, 'certs');
+    const bundle = await ensureCerts(certDir, { ips: ['127.0.0.1'], disableLegacyLookup: true });
+
+    const seenHttp = [];
+    const seenWs = [];
+    const upstreamSockets = new Set();
+
+    const upstreamServer = http.createServer((req, res) => {
+      seenHttp.push({ url: req.url, cookie: req.headers.cookie || '', referer: req.headers.referer || '' });
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end('<html><body>ok</body></html>');
+    });
+    upstreamServer.on('upgrade', (req, socket) => {
+      seenWs.push({
+        url: req.url,
+        origin: req.headers.origin || '',
+        cookie: req.headers.cookie || '',
+      });
+      upstreamSockets.add(socket);
+      socket.once('close', () => upstreamSockets.delete(socket));
+      socket.write(
+        'HTTP/1.1 101 Switching Protocols\r\n' +
+        'Upgrade: websocket\r\n' +
+        'Connection: Upgrade\r\n' +
+        'Sec-WebSocket-Accept: dummy\r\n\r\n',
+      );
+    });
+    await new Promise(resolve => upstreamServer.listen(0, '127.0.0.1', resolve));
+    const upstreamPort = upstreamServer.address().port;
+
+    let currentToken = 'initial-token-1111';
+    const dynamicTokenSource = { get: () => currentToken };
+
+    const gw = await startGatewayServer({
+      port: 0,
+      host: '127.0.0.1',
+      certBundle: bundle,
+      tokenSource: dynamicTokenSource,
+      caPem: bundle.caPem,
+      sshWeb: false,
+      home: root,
+      gatewayRoot: root,
+      findUpstream: async () => upstreamPort,
+      tokenWatchIntervalMs: 40,
+    });
+
+    const authority = `127.0.0.1:${gw.port}`;
+    const h2Client = http2.connect(`https://${authority}`, { ca: bundle.caPem });
+    try {
+      // 1. 首次带 ?t= 与混合 Cookie 访问首页：浏览器种 Cookie，但上游绝对看不到 ?t= 与 agygate Cookie
+      const homeResp = await h2Request(h2Client, {
+        ':path': `/?t=${currentToken}&keep=1`,
+        ':method': 'GET',
+        cookie: `foo=bar; agygate=${currentToken}; baz=2`,
+        referer: `https://${authority}/prev?t=${currentToken}&x=9`,
+      });
+      assert.equal(homeResp.status, 200);
+      assert.ok(String(homeResp.headers['set-cookie'] || '').includes(`agygate=${currentToken}`));
+      assert.equal(seenHttp.length, 1);
+      assert.equal(seenHttp[0].url, '/?keep=1');
+      assert.equal(seenHttp[0].cookie, 'foo=bar; baz=2');
+      assert.equal(seenHttp[0].referer, `https://${authority}/prev?x=9`);
+
+      // 2. HTTP/2 WebSocket 缺少 Origin 或跨站 Origin -> 403，且不触达上游
+      const badWs1 = await h2Request(h2Client, {
+        ':method': 'CONNECT',
+        ':protocol': 'websocket',
+        ':authority': authority,
+        ':path': `/ws?t=${currentToken}`,
+      });
+      assert.equal(badWs1.status, 403);
+      const badWs2 = await h2Request(h2Client, {
+        ':method': 'CONNECT',
+        ':protocol': 'websocket',
+        ':authority': authority,
+        ':path': '/ws',
+        cookie: `agygate=${currentToken}`,
+        origin: 'https://evil.example',
+      });
+      assert.equal(badWs2.status, 403);
+      assert.equal(seenWs.length, 0);
+
+      // 3. HTTP/1.1 Upgrade WebSocket 跨站 Origin -> 403
+      const h1BadStatus = await new Promise((resolve, reject) => {
+        const sock = tls.connect({ host: '127.0.0.1', port: gw.port, ca: bundle.caPem, ALPNProtocols: ['http/1.1'] }, () => {
+          sock.write(
+            `GET /ws HTTP/1.1\r\nHost: ${authority}\r\nOrigin: https://evil.example\r\ncookie: agygate=${currentToken}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`,
+          );
+        });
+        let buf = '';
+        sock.on('data', chunk => { buf += chunk.toString('utf8'); });
+        sock.once('close', () => resolve(buf.split('\r\n')[0] || ''));
+        sock.once('error', reject);
+      });
+      assert.match(h1BadStatus, /403 Forbidden/);
+      assert.equal(seenWs.length, 0);
+
+      // 4. 合法同源 Origin 的 HTTP/2 WebSocket 建立成功，且上游不收到 agygate Cookie 或 ?t=
+      const wsStream = h2Client.request({
+        ':method': 'CONNECT',
+        ':protocol': 'websocket',
+        ':authority': authority,
+        ':path': `/ws?t=${currentToken}&room=1`,
+        origin: `https://${authority}`,
+        cookie: `up=1; agygate=${currentToken}`,
+      });
+      const wsStatus = await new Promise((resolve, reject) => {
+        wsStream.once('response', h => resolve(Number(h[':status'])));
+        wsStream.once('error', reject);
+      });
+      assert.equal(wsStatus, 200);
+      assert.equal(seenWs.length, 1);
+      assert.equal(seenWs[0].url, '/ws?room=1');
+      assert.equal(seenWs[0].cookie, 'up=1');
+      assert.equal(seenWs[0].origin, `http://127.0.0.1:${upstreamPort}`);
+
+      // 5. 同时建立一条合法同源 HTTP/1.1 WebSocket，再更换口令：两条旧连接必须立即被服务端断开
+      const h1Sock = await new Promise((resolve, reject) => {
+        const sock = tls.connect({ host: '127.0.0.1', port: gw.port, ca: bundle.caPem, ALPNProtocols: ['http/1.1'] }, () => {
+          sock.write(
+            `GET /ws2?t=${currentToken}&m=2 HTTP/1.1\r\nHost: ${authority}\r\nOrigin: https://${authority}\r\ncookie: agygate=${currentToken}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`,
+          );
+        });
+        let headBuf = '';
+        const onData = chunk => {
+          headBuf += chunk.toString('utf8');
+          if (headBuf.includes('\r\n\r\n')) {
+            sock.removeListener('data', onData);
+            assert.match(headBuf, /101 Switching Protocols/);
+            resolve(sock);
+          }
+        };
+        sock.on('data', onData);
+        sock.once('error', reject);
+      });
+      assert.equal(seenWs.length, 2);
+      assert.equal(seenWs[1].url, '/ws2?m=2');
+      assert.equal(seenWs[1].cookie, '');
+
+      const h2Closed = new Promise(resolve => {
+        if (h2Client.closed || h2Client.destroyed) resolve(true);
+        else {
+          h2Client.once('close', () => resolve(true));
+          h2Client.once('error', () => resolve(true));
+        }
+      });
+      const h1Closed = new Promise(resolve => {
+        if (h1Sock.destroyed) resolve(true);
+        else {
+          h1Sock.once('close', () => resolve(true));
+          h1Sock.once('error', () => resolve(true));
+        }
+      });
+
+      // 更换口令（模拟 rotate-token）
+      currentToken = 'rotated-token-9999';
+
+      await Promise.race([
+        Promise.all([h2Closed, h1Closed]),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('换口令后旧连接未在预期内断开')), 2000)),
+      ]);
+      assert.equal(h2Client.closed || h2Client.destroyed, true);
+      assert.equal(h1Sock.destroyed || h1Sock.closed, true);
+    } finally {
+      for (const s of upstreamSockets) { try { s.destroy(); } catch {} }
+      try { h2Client.close(); } catch {}
       await gw.close();
       await new Promise(resolve => upstreamServer.close(resolve));
     }

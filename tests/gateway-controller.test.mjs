@@ -149,3 +149,23 @@ test('gateway.removeOldCert 与 gateway.dismissCertNotice 转发固定安全命�
   assert.ok(calls[0].timeoutMs >= 180000);
   assert.deepEqual(calls[1].args, ['dismiss-cert-notice']);
 });
+
+test('gateway.stopOwned 只停止本插件自有运行中网关，不触碰非自有旧 App 也不改开关配置', async () => {
+  const calls = [];
+  const controller = createGatewayController({
+    run: async args => {
+      calls.push(args);
+      if (args[0] === 'status') {
+        return {
+          web: { enabled: true, running: true, owned: true },
+          ssh_web: { enabled: true, running: true, owned: false },
+        };
+      }
+      return { ok: true };
+    },
+  });
+  const res = await controller({ method: 'gateway.stopOwned' });
+  assert.equal(res.ok, true);
+  assert.deepEqual(res.stopped, ['web']);
+  assert.deepEqual(calls, [['status'], ['stop-web']]);
+});

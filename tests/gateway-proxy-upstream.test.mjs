@@ -7,7 +7,11 @@ import { join } from 'node:path';
 import {
   buildUpstreamHeaders,
   openUpstreamRequest,
+  sanitizeUpstreamHeaders,
   simpleGet,
+  stripGatewayCookieHeader,
+  stripGatewayTokenFromPath,
+  stripGatewayTokenFromReferer,
 } from '../lib/gateway-proxy.mjs';
 import {
   devtoolsOk,
@@ -72,6 +76,42 @@ test('buildUpstreamHeaders 过滤 h2 伪头与逐跳头，强制 identity 与 Co
   assert.equal(headers['X-Codeium-Csrf-Token'], 'abc-123');
   assert.equal(headers[':method'], undefined);
   assert.equal(headers.TE, undefined);
+});
+
+test('代理转发前彻底剥离网关自身 agygate Cookie、?t= 查询参数与 Referer 中的 ?t=', () => {
+  assert.equal(stripGatewayTokenFromPath('/?t=secret123'), '/');
+  assert.equal(stripGatewayTokenFromPath('/ws?a=1&t=secret123&b=2'), '/ws?a=1&b=2');
+  assert.equal(stripGatewayTokenFromPath('/app?t=secret123#sec'), '/app#sec');
+  assert.equal(stripGatewayTokenFromPath('/app?other=t=1'), '/app?other=t=1');
+
+  assert.equal(stripGatewayCookieHeader('agygate=secret123'), '');
+  assert.equal(stripGatewayCookieHeader('foo=1; agygate=secret123; bar=2'), 'foo=1; bar=2');
+
+  assert.equal(
+    stripGatewayTokenFromReferer('https://localhost:8898/chat?t=secret123&tab=1'),
+    'https://localhost:8898/chat?tab=1',
+  );
+
+  const sanitizedOnlyGateway = buildUpstreamHeaders(
+    [
+      ['Cookie', 'agygate=secret123'],
+      ['Referer', 'https://localhost:8898/?t=secret123'],
+      ['X-Test', 'keep'],
+    ],
+    61000,
+  );
+  assert.equal(sanitizedOnlyGateway.Cookie, undefined);
+  assert.equal(sanitizedOnlyGateway.Referer, 'https://localhost:8898/');
+  assert.equal(sanitizedOnlyGateway['X-Test'], 'keep');
+
+  const sanitizedMixed = sanitizeUpstreamHeaders([
+    ['cookie', 'session=abc; agygate=secret123; theme=dark'],
+    ['referer', 'https://localhost:8898/p?x=1&t=secret123'],
+  ]);
+  assert.deepEqual(sanitizedMixed, [
+    ['cookie', 'session=abc; theme=dark'],
+    ['referer', 'https://localhost:8898/p?x=1'],
+  ]);
 });
 
 test('openUpstreamRequest 与 simpleGet 透明转发请求、支持流式分片与完整读取', async () => {

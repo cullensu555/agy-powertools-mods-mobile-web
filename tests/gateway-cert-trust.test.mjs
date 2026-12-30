@@ -525,3 +525,67 @@ test('trust: Windows 按精确 SHA-1 校验信任，且 removeTrustBySha1 仅移
     assert.ok(macCalls.some(a => a[0] === 'delete-certificate' && a[2] === oldSha1));
   });
 });
+
+test('trust: 卸载调用 removeTrust 时同时读取 ca-rotation.json 一并移除旧根证书并清理轮换记录', async () => {
+  await withTempDir(async dir => {
+    const oldCa = generateCustomCa(dir, [], 3650);
+    const oldSha1 = caSha1Fingerprint(oldCa.certPem);
+    const newCa = await generateCa();
+    const newSha1 = caSha1Fingerprint(newCa.certPem);
+    writeFileSync(join(dir, CA_CERT), newCa.certPem);
+    writeFileSync(
+      join(dir, CA_ROTATION_FILE),
+      JSON.stringify({
+        rotatedAt: '2026-12-29T00:00:00.000Z',
+        reason: 'missing_name_constraints',
+        source: 'existing',
+        oldSha1,
+        newSha1,
+        newFingerprint256: caFingerprint(newCa.certPem),
+      }),
+    );
+
+    const installedSet = new Set([oldSha1, newSha1]);
+    const deleted = [];
+    const res = await removeTrust(dir, {
+      platform: 'darwin',
+      log: () => {},
+      outputTimeout: async (_cmd, args) => {
+        if (args[0] === 'find-certificate') {
+          const isLogin = args[args.length - 1].includes('login.keychain-db');
+          if (!isLogin || installedSet.size === 0) {
+            return { ok: false, status: 44, stdoutText: '', stderrText: '' };
+          }
+          const lines = [...installedSet].map(h => `SHA-1 hash: ${h}`).join('\n');
+          const pems = [
+            installedSet.has(oldSha1) ? oldCa.certPem : '',
+            installedSet.has(newSha1) ? newCa.certPem : '',
+          ].filter(Boolean).join('\n');
+          return { ok: true, status: 0, stdoutText: args.includes('-p') ? pems : lines, stderrText: '' };
+        }
+        if (args[0] === 'verify-cert') {
+          return { ok: installedSet.has(newSha1), status: installedSet.has(newSha1) ? 0 : 1, stdoutText: '', stderrText: '' };
+        }
+        if (args[0] === 'remove-trusted-cert') {
+          return { ok: true, status: 0, stdoutText: '', stderrText: '' };
+        }
+        if (args[0] === 'delete-certificate' && args[1] === '-Z') {
+          deleted.push(args[2]);
+          installedSet.delete(args[2]);
+          return { ok: true, status: 0, stdoutText: '', stderrText: '' };
+        }
+        return { ok: false, status: 1, stdoutText: '', stderrText: '' };
+      },
+    });
+
+    assert.equal(res.ok, true);
+    assert.equal(res.removed, true);
+    assert.equal(res.needsManual, false);
+    assert.equal(res.oldSha1, oldSha1);
+    assert.equal(res.oldCertCleanup.removed, true);
+    assert.equal(deleted.includes(oldSha1), true);
+    assert.equal(deleted.includes(newSha1), true);
+    // 旧证书清理完成后自动删除 ca-rotation.json
+    assert.equal(existsSync(join(dir, CA_ROTATION_FILE)), false);
+  });
+});
