@@ -10,6 +10,7 @@ import {
   currentExeId,
   defaultInjectState,
   defaultLive,
+  extractNodeScriptPath,
   injectFresh,
   injectLoad,
   injectSave,
@@ -121,7 +122,19 @@ test('live 识别已登记存活进程、starting 状态、exe_id 匹配以及�
       current: false,
     });
 
-    // start_time 对不上（PID 被复用）时，必须判为失效并删除过期登记文件
+    // start_time 在 ±2s 容差内（进程自登记与外部查询跨秒取整误差）仍判为同一进程，不误删登记文件
+    const withinSkew = await live(Kind.Web, 18898, {
+      home,
+      pidAlive: () => true,
+      isOurPid: async () => true,
+      pidStartTime: async () => 1001,
+      tcpListening: async p => p === 18898,
+      currentExeId: () => exeId,
+    });
+    assert.equal(withinSkew.running, true);
+    assert.equal(withinSkew.pid, 4321);
+
+    // start_time 偏差超过容差（PID 被复用）时，必须判为失效并删除过期登记文件
     const stale = await live(Kind.Web, 0, {
       home,
       pidAlive: () => true,
@@ -132,6 +145,61 @@ test('live 识别已登记存活进程、starting 状态、exe_id 匹配以及�
     });
     assert.deepEqual(stale, defaultLive());
     assert.equal(readInfo(Kind.Web, { home }), null);
+  });
+});
+
+test('Windows Antigravity.exe 路径大小写兼容、命令行脚本提取与无 cmd 回退识别', async () => {
+  await withTempHome(async home => {
+    // 盘符/路径大小写差异在 win32 下视为同一安装
+    assert.equal(
+      installationOwnsExecutable(
+        'c:\\Users\\Demo\\.gemini\\config\\plugins\\agy-powertools-mods-mobile-web\\lib\\gateway-cli.mjs',
+        'C:\\Users\\Demo\\.gemini\\config\\plugins\\agy-powertools-mods-mobile-web\\lib\\gateway-cli.mjs',
+        { home, platform: 'win32' },
+      ),
+      true,
+    );
+
+    // extractNodeScriptPath 支持 Windows Antigravity.exe（含引号与无引号含空格路径）
+    assert.equal(
+      extractNodeScriptPath('"C:\\Program Files\\Antigravity\\Antigravity.exe" "C:\\Users\\Demo User\\lib\\gateway-cli.mjs" run'),
+      'C:\\Users\\Demo User\\lib\\gateway-cli.mjs',
+    );
+    assert.equal(
+      extractNodeScriptPath('C:\\Program Files\\Antigravity\\Antigravity.exe C:\\Users\\Demo User\\lib\\gateway-cli.mjs run'),
+      'C:\\Users\\Demo User\\lib\\gateway-cli.mjs',
+    );
+
+    // 当 pidCommand 为空且 isOurPid 返回 false 时，sameProcess 回退能识别 Antigravity.exe
+    register(
+      Kind.Web,
+      {
+        pid: 9012,
+        port: 18898,
+        ready: true,
+        target: '',
+        started: 100,
+        exe_id: 'v1',
+        start_time: 500,
+        runtime: 'node',
+        exec_path: 'C:\\Program Files\\Antigravity\\Antigravity.exe',
+      },
+      { home },
+    );
+    const recovered = await live(Kind.Web, 18898, {
+      home,
+      pidAlive: () => true,
+      isOurPid: async () => false,
+      pidCommand: async () => null,
+      pidUid: async () => (typeof process.getuid === 'function' ? process.getuid() : null),
+      pidExe: async () => 'C:\\Program Files\\Antigravity\\Antigravity.exe',
+      listenPid: async () => 9012,
+      pidStartTime: async () => 501,
+      tcpListening: async () => true,
+      currentExeId: () => 'v1',
+    });
+    assert.equal(recovered.running, true);
+    assert.equal(recovered.pid, 9012);
   });
 });
 

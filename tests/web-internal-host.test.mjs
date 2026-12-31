@@ -6,7 +6,7 @@ import { createServer as createNetServer } from 'node:net';
 import { chmod, lstat, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createWebInternalHost, startWebInternalHost, WEB_INTERNAL_ENDPOINT, WEB_INTERNAL_HEADERS } from '../lib/web-internal-host.mjs';
+import { createWebInternalHost, isWindowsPipePath, startWebInternalHost, WEB_INTERNAL_ENDPOINT, WEB_INTERNAL_HEADERS } from '../lib/web-internal-host.mjs';
 
 const origin = 'https://localhost:18898';
 const state = { id: 1, method: 'state', conversationId: 'sample' };
@@ -187,4 +187,14 @@ test('缺失或非 700 父目录拒绝，既有文件及 socket 不覆盖', asyn
   await chmod(directory, 0o755);
   await assert.rejects(startWebInternalHost(options), { message: '内部宿主启动失败' });
   await assert.rejects(startWebInternalHost({ ...options, socketPath: join(directory, 'missing', 'bridge.sock') }), { message: '内部宿主启动失败' });
+});
+
+test('isWindowsPipePath 仅在 win32 放行合法命名管道路径，拒绝穿越与非 Windows 伪造', () => {
+  assert.equal(isWindowsPipePath('\\\\.\\pipe\\ptmw-1234-abcdef0123456789', 'win32'), true);
+  assert.equal(isWindowsPipePath('\\\\.\\pipe\\ptmw-1234-abcdef0123456789', 'darwin'), false);
+  assert.equal(isWindowsPipePath('\\\\.\\pipe\\ptmw-1234-abcdef0123456789', 'linux'), false);
+  assert.equal(isWindowsPipePath('\\\\.\\pipe\\..\\evil', 'win32'), false);
+  assert.equal(isWindowsPipePath('\\\\.\\pipe\\bad/name', 'win32'), false);
+  assert.equal(isWindowsPipePath('\\\\.\\pipe\\', 'win32'), false);
+  assert.equal(isWindowsPipePath('C:\\temp\\host.sock', 'win32'), false);
 });

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createGatewayController } from '../lib/gateway-controller.mjs';
+import { createGatewayController, resolveJsRuntime } from '../lib/gateway-controller.mjs';
 
 test('网关状态只显示真实运行链接，不透传口令和pid', async () => {
   const controller = createGatewayController({ run: async args => {
@@ -168,4 +168,75 @@ test('gateway.stopOwned 只停止本插件自有运行中网关，不触碰非�
   assert.equal(res.ok, true);
   assert.deepEqual(res.stopped, ['web']);
   assert.deepEqual(calls, [['status'], ['stop-web']]);
+});
+
+test('resolveJsRuntime 在 Windows 优先选择 >=22.13 控制台版 node.exe，否则回退 execPath', () => {
+  const picked = resolveJsRuntime({
+    platform: 'win32',
+    execPath: 'C:\\Program Files\\Antigravity\\Antigravity.exe',
+    env: { PATH: 'C:\\old-node;C:\\new-node' },
+    fileExists: p => p.includes('old-node') || p.includes('new-node'),
+    probeVersion: p => (p.includes('old-node') ? '20.11.0\n' : '22.14.0\n'),
+  });
+  assert.equal(picked.stripElectronRunAsNode, true);
+  assert.ok(picked.cmd.includes('new-node'));
+
+  const fallback = resolveJsRuntime({
+    platform: 'win32',
+    execPath: 'C:\\Program Files\\Antigravity\\Antigravity.exe',
+    env: { PATH: 'C:\\old-node' },
+    fileExists: p => p.includes('old-node'),
+    probeVersion: () => '20.18.0\n',
+  });
+  assert.deepEqual(fallback, {
+    cmd: 'C:\\Program Files\\Antigravity\\Antigravity.exe',
+    stripElectronRunAsNode: false,
+  });
+
+  const nonWin = resolveJsRuntime({
+    platform: 'darwin',
+    execPath: '/opt/node/bin/node',
+  });
+  assert.deepEqual(nonWin, { cmd: '/opt/node/bin/node', stripElectronRunAsNode: false });
+});
+
+test('gateway.status 在 TTL 内命中缓存，变更操作立即失效且 starting 过渡态不缓存', async () => {
+  let clock = 1000;
+  let calls = 0;
+  let starting = false;
+  const controller = createGatewayController({
+    statusCacheTtlMs: 8000,
+    now: () => clock,
+    run: async args => {
+      calls += 1;
+      if (args[0] === 'status') {
+        return { version: '1.0.7', web: { running: !starting, starting, url: 'https://localhost:18898/' } };
+      }
+      return { ok: true };
+    },
+  });
+
+  const s1 = await controller({ method: 'gateway.status' });
+  const s2 = await controller({ method: 'gateway.status' });
+  assert.equal(calls, 1);
+  assert.deepEqual(s2, s1);
+
+  // 超过 TTL 后重新查询
+  clock += 9000;
+  await controller({ method: 'gateway.status' });
+  assert.equal(calls, 2);
+
+  // 写操作立即失效缓存
+  await controller({ method: 'gateway.rotateToken' });
+  const callsAfterRotate = calls;
+  await controller({ method: 'gateway.status' });
+  assert.equal(calls, callsAfterRotate + 1);
+
+  // starting 过渡态不缓存
+  starting = true;
+  clock += 9000;
+  const beforeStarting = calls;
+  await controller({ method: 'gateway.status' });
+  await controller({ method: 'gateway.status' });
+  assert.equal(calls, beforeStarting + 2);
 });

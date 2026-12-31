@@ -159,6 +159,29 @@ test('matchesGatewayProcess 严格区分大小写并兼容 Rust 二进制与 Nod
     ),
     true,
   );
+  // Windows Electron 宿主（Antigravity.exe + ELECTRON_RUN_AS_NODE=1，含引号与空格路径）
+  assert.equal(
+    matchesGatewayProcess(
+      'C:\\Program Files\\Antigravity\\Antigravity.exe',
+      '"C:\\Program Files\\Antigravity\\Antigravity.exe" "C:\\Users\\Demo User\\.gemini\\config\\plugins\\agy-powertools-mods-mobile-web\\lib\\gateway-cli.mjs" run',
+    ),
+    true,
+  );
+  assert.equal(
+    matchesGatewayProcess(
+      'c:\\users\\demo\\appdata\\local\\programs\\antigravity\\antigravity.exe',
+      'antigravity.exe C:\\plugins\\lib\\gateway-cli.mjs run',
+    ),
+    true,
+  );
+  // Windows Antigravity.exe 主窗口进程（未带网关入口脚本）绝不能误匹配
+  assert.equal(
+    matchesGatewayProcess(
+      'C:\\Program Files\\Antigravity\\Antigravity.exe',
+      '"C:\\Program Files\\Antigravity\\Antigravity.exe" --remote-debugging-port=0',
+    ),
+    false,
+  );
   // 非 node 可执行文件带同名参数不误判
   assert.equal(matchesGatewayProcess('/usr/bin/cat', '/usr/bin/cat /app/lib/gateway-cli.mjs'), false);
 });
